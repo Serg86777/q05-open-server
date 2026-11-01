@@ -1,0 +1,297 @@
+[
+  {
+    "params": {
+      "fragranceAwayOne": 0,
+      "fragranceAwayThree": 0,
+      "fragranceAwayTwo": 0,
+      "fragranceStateOne": 0,
+      "fragranceStateThree": 0,
+      "fragranceStateTwo": 0
+    },
+    "service_code": "AC_Service"
+  },
+  {
+    "params": {
+      "diverWindow": 0,
+      "driverSeatAirStatus": 0,
+      "driverSeatHeatStatus": 0,
+      "frontFoglamp": 0,
+      "highBeam": 0,
+      "hoodStatus": 0,
+      "leftBackSeatHeatStatus": 0,
+      "leftBackSeatVentilateStatus": 0,
+      "leftRearWindow": 0,
+      "lowBeam": 0,
+      "passengerSeatAirStatus": 0,
+      "passengerSeatHeatStatus": 0,
+      "passengerWindow": 0,
+      "positionLamp": 0,
+      "rearFoglamp": 0,
+      "rightBackSeatHeatStatus": 0,
+      "rightBackSeatVentilateStatus": 0,
+      "rightRearWindow": 0,
+      "sunroof": 0,
+      "trunk": 0,
+      "turnLndicatorLeft": 0,
+      "turnLndicatorRight": 0
+    },
+    "service_code": "BDC_Service"
+  },
+  {
+    "params": {
+      "ACchargeVoltageVal": 0,
+      "DCchargeVoltageVal": 0,
+      "LowPowerEngineSwitch": 2,
+      "acChargeGunConnectionState": 0,
+      "acChargeStatus": 0,
+      "acChargeVal": 4,
+      "acLockStatus": 1,
+      "acPowerExternalVal": 2047,
+      "acPowerStatus": 2,
+      "battACChrgInCurr": 0,
+      "battDCChrgInpAcI": 4000,
+      "batteryChargeStatus": 0,
+      "chargDeltMins": 8191,
+      "chrgSts": 0,
+      "dcChargeGunConnectionState": 0,
+      "dcacRealPower": 20,
+      "remainedPowerMile": 271,
+      "soc": 69,
+      "socDsp": 69
+    },
+    "service_code": "BMS_Service"
+  },
+  {
+    "params": {
+      "BCM_PowerStatusFeedback": 0,
+      "BCM_SOC": 0,
+      "BCM_SOC_STATE": 0,
+      "PEPS_LockSignal": 0,
+      "PEPS_UnlockSignal": 0,
+      "engineWaterTemp": 0
+    },
+    "service_code": "SafetyGuard"
+  },
+  {
+    "params": {
+      "BCM_SteerWheelHeatDisplay": 1,
+      "BCUBattNumTot": 1,
+      "BCUBattTraceCodeN": 0,
+      "CarRealTimeInfos": 31,
+      "HU_AsistantSysteSwitch": 0,
+      "acPowerExternalVal": 2047,
+      "accPedal": 0,
+      "airConditioningHairRatings": 0,
+      "airConditioningSetTemperature": 31,
+      "airMode": 0,
+      "airPurifierStatus": 1,
+      "airQualityInCarLevel": 0,
+      "airStatus": 0,
+      "alarmData": "AgAAIAAAAAAA",
+      "alti": 11.800000190734863,
+      "battACChrgInCurr": 0,
+      "battDCChrgInCurr": 4000,
+      "batteryChargeStatus": 0,
+      "batteryVoltage": 121,
+      "bookingChrgStartReqTime": "",
+      "bookingChrgTim": 8191,
+      "brakePedal": 0,
+      "canNetStatus": 1,
+      "carMode": 1,
+      "carStatus": 2,
+      "chargDeltMins": 8191,
+      "chargeCurrentVal": 0,
+      "chargeReservationStatus": -1362487264,
+      "chargeStatus": 3,
+      "chargeStopTime": "",
+      "chargeVoltageVal": 0,
+      "chargedElectronicLockStatus": 0,
+      "chrgSts": 0,
+      "dcStatus": 2,
+      "diverWindow": 0,
+      "diverWindowMQTT": 0,
+      "dkcBLEKeyPowerLowFlag": 0,
+      "dormerPosition": 0,
+      "driveMotorData": "AQEDP04gTiA+AHonEA==",
+      "engineStartHibit": 0,
+      "engineWaterTemp": 0,
+      "environmentalTemp": 131,
+      "floatTemperature": 31,
+      "forwardFlag": "0",
+      "frontDefrostStatus": 0,
+      "frontFoglamp": 0,
+      "fuelLeftover": 0,
+      "gearBrakeForce": 1,
+      "gearDriveForce": 0,
+      "gpsTime": "2026-10-22 14:32:01",
+      "heading": 143,
+      "highBeam": 0,
+      "hood": 0,
+      "ignitionTime": "",
+      "innerHumidity": 0,
+      "insulateResistance": 22648,
+      "isInValidGps": 0,
+      "isRealtime": 1,
+      "keyAlarm": 2,
+      "keyLowPower": 0,
+      "lat": 45.03715515136719,
+      "leaveMaintainDay": 0,
+      "leftAnteriorWindowDegree": 0,
+      "leftRearWindow": 0,
+      "leftRearWindowDegree": 0,
+      "leftRearWindowMQTT": 0,
+      "lfPressureWarning": 0,
+      "lfTyrePressure": 209,
+      "lng": 38.95332717895508,
+      "lowBeam": 0,
+      "lrPressureWarning": 0,
+      "lrTyrePressure": 209,
+      "maintainMileageRemaind": 0,
+      "maxMinValue": "ASoNAwEGDQEBATkBETg=",
+      "networkType": 4,
+      "nevChargeSystemTemperatureDtoList": "AQEAFDk5OTk5OTk5OTk5OTk5OTk4OTk5",
+      "nevChargeSystemVoltageDtoList": "AQEOcCcRAG8AAW8NAg0CDQINAg0CDQENAg0CDQINAg0CDQINAg0CDQINAg0CDQINAg0BDQINAQ0CDQINAg0CDQINAg0CDQINAg0CDQINAg0CDQINAQ0CDQINAg0CDQMNAg0DDQINAw0CDQMNAg0DDQINAw0DDQMNAg0CDQINAg0CDQINAg0CDQINAg0DDQINAw0CDQINAg0CDQINAg0DDQINAg0DDQINAw0DDQMNAw0CDQINAg0CDQINAg0CDQINAg0CDQINAg0CDQMNAg0CDQENAg0CDQINAQ0BDQENAg0CDQINAg0CDQI=",
+      "orderChargeRecycle": "",
+      "passengerWindow": 0,
+      "passengerWindowMQTT": 0,
+      "pcuElectricLockMode": 1,
+      "pm25": 0,
+      "positionLamp": 0,
+      "powerBatteryBreakStatus": 0,
+      "powerDriverSwitchStatus": 0,
+      "powerStatusFeedBack": 0,
+      "ptsGateStatus": 2,
+      "rearDefrosterSwitch": 0,
+      "rearFoglamp": 0,
+      "remainedOilMile": 0,
+      "remainedPowerMile": 271,
+      "remainingFuel": 0,
+      "rfPressureWarning": 0,
+      "rfTyrePressure": 213,
+      "rightAnteriorWindowDegree": 0,
+      "rightRearWindow": 0,
+      "rightRearWindowDegree": 0,
+      "rightRearWindowMQTT": 0,
+      "rrPressureWarning": 0,
+      "rrTyrePressure": 209,
+      "satNum": 62,
+      "shiftPosition": 7,
+      "skyWindowDegree": 0,
+      "soc": 69,
+      "steeringWheelHeating": 1,
+      "sunroof": 0,
+      "totalCurrent": 10001,
+      "totalOdometer": 5186,
+      "totalVoltage": 3696,
+      "trackStatus": 3,
+      "transfer": false,
+      "trunk": 0,
+      "turnLndicatorLeft": 0,
+      "turnLndicatorRight": 0,
+      "unlockKeyDrivingStartTime": "1970-01-01 00:00:00",
+      "unlockKeyDrivingStatus": 0,
+      "vehicleSpeed": 0,
+      "vehicleTemperature": 135
+    },
+    "service_code": "car_condition"
+  },
+  {
+    "params": {
+      "VehicleReportSpeed": 0,
+      "VehicleReportSpeedLat": 45.03715515136719,
+      "VehicleReportSpeedLng": 38.95332717895508,
+      "fuelLeftover": 0,
+      "ignEcnsTot": 0,
+      "ignFuelCnm": 0,
+      "igniteCumulativeMileage": 0,
+      "powerConsumption": 511,
+      "powerStatusFeedBack": 0,
+      "terminalTime": "20261022143201187",
+      "totalOdometer": 5186,
+      "trackStatus": 3
+    },
+    "service_code": "VehicleReport"
+  },
+  {
+    "params": null,
+    "service_code": "data_collect"
+  },
+  {
+    "params": null,
+    "service_code": "Diagnostic_Service"
+  },
+  {
+    "params": null,
+    "service_code": "GB_Login_Service"
+  },
+  {
+    "params": null,
+    "service_code": "GB_Logout_Service"
+  },
+  {
+    "params": {
+      "batteryChargeStatus": 0,
+      "chargeCoverStatus": 0
+    },
+    "service_code": "OBC_Service"
+  },
+  {
+    "params": {
+      "engineRunMileage": 0,
+      "fuelLeftover": 0,
+      "remainedOilMile": 0,
+      "remainedPowerMile": 271,
+      "remainingFuel": 0
+    },
+    "service_code": "PDCU_Service"
+  },
+  {
+    "params": null,
+    "service_code": "RFBT_Service"
+  },
+  {
+    "params": {
+      "EarlySenWarningSetHonk": 0,
+      "EarlySenWarningSetLight": 0,
+      "EarlySenWarningSetType": 0,
+      "SenFucEnSt": 0,
+      "SenMoSwitSt": 0,
+      "SenSirenSoundSet": 0,
+      "UserNotiConfirEvt": 0
+    },
+    "service_code": "ActSenMode"
+  },
+  {
+    "params": {
+      "SentryModePerHourMile": 0,
+      "SentryModeSensitivity": 0,
+      "carLocationLatitude": 45037156,
+      "carLocationLongitude": 38953328,
+      "driverDoor": 0,
+      "driverDoorLock": 0,
+      "leftRearDoor": 0,
+      "leftRearDoorLock": 0,
+      "passengerDoor": 0,
+      "passengerDoorLock": 0,
+      "rightRearDoor": 0,
+      "rightRearDoorLock": 0,
+      "sentryModeActiveChangeTime": "",
+      "sentryModeActiveRemainTime": 0,
+      "sentryModeActiveSts": 0,
+      "sentryModeOnLength": 0,
+      "sentryModeSwitchSts": 0
+    },
+    "service_code": "THU_Service"
+  },
+  {
+    "params": null,
+    "service_code": "troubleDiagonotics"
+  },
+  {
+    "params": {
+      "batteryVoltage": 121,
+      "bcuOperMod": 1
+    },
+    "service_code": "Vpm_Service"
+  }
+]

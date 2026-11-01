@@ -1,0 +1,48 @@
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: q05
+      POSTGRES_PASSWORD: q05
+      POSTGRES_DB: q05
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - q05-pg:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U q05 -d q05"]
+      interval: 2s
+      timeout: 3s
+      retries: 20
+    restart: unless-stopped
+
+  server:
+    image: q05-server:local
+    user: "65532:65532"
+    depends_on:
+      db:
+        condition: service_healthy
+    working_dir: /app
+    command: ["-config", "config/config.vps.json"]
+    environment:
+      Q05_HTTP: "0.0.0.0:9962"
+      Q05_DATABASE_URL: "postgres://q05:q05@db:5432/q05?sslmode=disable"
+    ports:
+      - "9961:9961"
+      - "127.0.0.1:9962:9962"
+      - "8000:8000"
+      - "8443:8443"
+    volumes:
+      - ./config.vps.json:/app/config/config.vps.json:ro
+      - ../certs:/app/certs:ro
+    read_only: true
+    tmpfs:
+      - /tmp
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+    restart: unless-stopped
+
+volumes:
+  q05-pg:

@@ -1,0 +1,37 @@
+package httpapi
+
+import (
+	"net/http"
+)
+
+func Register(mux *http.ServeMux, d Deps) {
+	h := &handlers{d: d}
+	mux.HandleFunc("GET /", homePage)
+	mux.HandleFunc("GET /pair/{code}", h.pairPage)
+	mux.HandleFunc("POST /pair/{code}", h.pairPage)
+	mux.HandleFunc("POST /v1/enroll", h.enroll)
+	mux.HandleFunc("POST /v1/pair", h.botAuth(h.pairAPI))
+	mux.HandleFunc("GET /v1/cars", h.botAuth(h.carsAPI))
+	mux.HandleFunc("GET /v1/state", h.botAuth(h.stateAPI))
+	mux.HandleFunc("GET /v1/result", h.botAuth(h.resultAPI))
+	mux.HandleFunc("POST /v1/command", h.botAuth(h.commandAPI))
+	mux.HandleFunc("POST /app/auth", h.appAuth)
+	mux.HandleFunc("GET /app/api/cars", h.appCars)
+	mux.HandleFunc("POST /app/api/refresh", h.appRefresh)
+	mux.HandleFunc("GET /app/api/account", h.appAccount)
+	mux.HandleFunc("POST /app/api/account/unlock", h.appUnlock)
+	mux.HandleFunc("POST /app/api/account/pin", h.appSetPin)
+	mux.HandleFunc("POST /app/api/account/settings", h.appPinSettings)
+	mux.HandleFunc("POST /app/api/account/release", h.appRelease)
+	mux.HandleFunc("POST /app/api/account/rename", h.appRename)
+	mux.HandleFunc("GET /app/api/journal", h.appJournal)
+	mux.HandleFunc("POST /app/api/command", h.appCommand)
+	mux.Handle("GET /app/", appFiles())
+	mux.HandleFunc("GET /app", func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, "/app/", http.StatusFound)
+	})
+}
+
+type handlers struct {
+	d Deps
+}

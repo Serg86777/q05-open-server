@@ -1,0 +1,110 @@
+package vehicle
+
+import (
+	"errors"
+	"fmt"
+	"strconv"
+	"strings"
+)
+
+// AirPlan is one climate reservation. cmdReserveOpenAir reads
+// orderStartTime as "%Y-%m-%d %H-%M-%S", repetitionCycle as comma-separated
+// weekdays (its own default list writes Sunday as 0), and strategyID.
+// The saved airTemperature is later started as OpenAir, which multiplies
+// it by 0.1, so 20° leaves as 200. opration 2 is the value this command's
+// translation table always sends. status is copied into the same tactic:
+// 1 keeps the task, 0 stores it off. Each run is 10 minutes.
+type AirPlan struct {
+	ID      string
+	Time    string
+	Weeks   string
+	Celsius int
+	Active  bool
+}
+
+func ReserveAir(plan AirPlan) (map[string]any, error) {
+	if plan.ID != "1" && plan.ID != "2" && plan.ID != "3" {
+		return nil, errors.New("задача расписания")
+	}
+	hour, minute, ok := clock(plan.Time)
+	if !ok {
+		return nil, errors.New("время расписания")
+	}
+	weeks, err := weekList(plan.Weeks)
+	if err != nil {
+		return nil, err
+	}
+	if plan.Celsius < 18 || plan.Celsius > 32 {
+		return nil, errors.New("температура от 18 до 32")
+	}
+	status := 0
+	if plan.Active {
+		status = 1
+	}
+	return map[string]any{
+		"orderStartTime":         fmt.Sprintf("2024-01-01 %02d-%02d-00", hour, minute),
+		"repetitionCycle":        weeks,
+		"strategyID":             plan.ID,
+		"opration":               2,
+		"status":                 status,
+		"airTemperature":         plan.Celsius * 10,
+		"airRunTime":             10,
+		"airMode":                1,
+		"airOption":              1,
+		"airWind":                1,
+		"airPurifierOpenOrClose": 0,
+	}, nil
+}
+
+func ReservePhrase(plan AirPlan) string {
+	if !plan.Active {
+		return "Расписание " + plan.Time + " выключено"
+	}
+	return fmt.Sprintf("Климат %s, %d°", plan.Time, plan.Celsius)
+}
+
+func clock(raw string) (int, int, bool) {
+	parts := strings.Split(strings.TrimSpace(raw), ":")
+	if len(parts) != 2 {
+		return 0, 0, false
+	}
+	hour, errH := strconv.Atoi(parts[0])
+	minute, errM := strconv.Atoi(parts[1])
+	if errH != nil || errM != nil || hour < 0 || hour > 23 || minute < 0 || minute > 59 {
+		return 0, 0, false
+	}
+	return hour, minute, true
+}
+
+func weekList(raw string) (string, error) {
+	seen := [8]bool{}
+	var days []int
+	for _, part := range strings.Split(raw, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		day, err := strconv.Atoi(part)
+		if err != nil || day < 1 || day > 7 || seen[day] {
+			return "", errors.New("дни недели")
+		}
+		seen[day] = true
+		days = append(days, day)
+	}
+	if len(days) == 0 {
+		return "", errors.New("выберите дни")
+	}
+	for i := 1; i < len(days); i++ {
+		if days[i] < days[i-1] {
+			return "", errors.New("дни недели")
+		}
+	}
+	out := make([]string, len(days))
+	for i, day := range days {
+		if day == 7 {
+			day = 0
+		}
+		out[i] = strconv.Itoa(day)
+	}
+	return strings.Join(out, ","), nil
+}

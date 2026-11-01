@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Chaban</title>
+<style>
+  :root { color-scheme: dark; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; height: 100%; background: #0c0e11; }
+  body {
+    min-height: 100dvh;
+    display: grid;
+    place-items: center;
+    background:
+      radial-gradient(ellipse 42% 36% at 50% 62%, rgba(243,241,236,0.08), transparent 72%),
+      #0c0e11;
+  }
+  svg { width: min(86vw, 760px); height: auto; }
+</style>
+</head>
+<body>
+<svg viewBox="0 0 760 280" xmlns="http://www.w3.org/2000/svg" role="img" aria-label="Автомобиль">
+  <ellipse cx="380" cy="232" rx="260" ry="16" fill="rgba(243,241,236,0.06)"/>
+  <path fill="#f3f1ec" d="
+    M96 196
+    C112 164 156 146 204 138
+    L252 132
+    C308 80 380 66 464 66
+    H546
+    C606 70 658 104 704 140
+    L736 162
+    C752 174 754 188 734 196
+    H560
+    A40 40 0 0 0 480 196
+    H240
+    A40 40 0 0 0 160 196
+    H96
+    Z"/>
+  <path fill="#14161a" d="
+    M268 126
+    C318 92 384 82 456 82
+    H520
+    C558 86 594 102 624 126
+    L256 140
+    Z"/>
+  <circle cx="200" cy="196" r="33" fill="none" stroke="#f3f1ec" stroke-width="10"/>
+  <circle cx="520" cy="196" r="33" fill="none" stroke="#f3f1ec" stroke-width="10"/>
+  <circle cx="200" cy="196" r="6" fill="#f3f1ec"/>
+  <circle cx="520" cy="196" r="6" fill="#f3f1ec"/>
+</svg>
+</body>
+</html>

@@ -1,0 +1,21 @@
+{
+  "listen": ":9961",
+  "http": "0.0.0.0:9962",
+  "server_cert": "certs/server.crt",
+  "server_key": "certs/server.key",
+  "client_ca": "",
+  "ca_cert": "certs/ca.crt",
+  "ca_key": "certs/ca.key",
+  "issue_listen": ":8443",
+  "issue_gate": "CHANGE_ME_ISSUE_GATE",
+  "allow_fingerprints": [],
+  "command_topic": "$vdp/40001",
+  "token_listen": ":8000",
+  "broker_url": "192.168.100.110",
+  "broker_port": "9961",
+  "database_url": "postgres://q05:q05@db:5432/q05?sslmode=disable",
+  "public_url": "https://q05.example.com",
+  "bot_token": "CHANGE_ME_LONG_RANDOM",
+  "max_token": "",
+  "max_bot": ""
+}
