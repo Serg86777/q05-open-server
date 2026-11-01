@@ -65,7 +65,6 @@ wtnetwork
 wtnetwork.*
 libmqttsm.so
 *.so
-!**/go.sum
 kit/sidecar/wttspClient
 kit/sidecar/q05-link
 kit/sidecar/ca.crt
