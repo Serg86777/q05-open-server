@@ -8,6 +8,9 @@ import (
 	"q05/internal/issue"
 )
 
+// BuildHost is set by the server build and used when public_url is omitted.
+var BuildHost string
+
 type Config struct {
 	Listen            string   `json:"listen"`
 	HTTP              string   `json:"http"`
@@ -23,7 +26,9 @@ type Config struct {
 	PublicURL         string   `json:"public_url"`
 	BotToken          string   `json:"bot_token"` // secret for /v1 calls, not the MAX token
 	MaxToken          string   `json:"max_token"` // MAX platform token
-	MaxBot            string   `json:"max_bot"`   // username, until MAX answers with the current one
+	TelegramToken     string   `json:"telegram_token"`
+	TelegramBot       string   `json:"telegram_bot"`
+	MaxBot            string   `json:"max_bot"` // username, until MAX answers with the current one
 	CACert            string   `json:"ca_cert"`
 	CAKey             string   `json:"ca_key"`
 	IssueListen       string   `json:"issue_listen"`
@@ -52,6 +57,9 @@ func ApplyRuntimeEnv(cfg *Config) {
 }
 
 func FillIssue(cfg *Config) {
+	if strings.TrimSpace(cfg.PublicURL) == "" && BuildHost != "" {
+		cfg.PublicURL = "https://" + BuildHost
+	}
 	if cfg.CACert == "" {
 		cfg.CACert = "certs/ca.crt"
 	}

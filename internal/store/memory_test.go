@@ -114,3 +114,22 @@ func repeatFP(b byte) string {
 	one := hex.EncodeToString([]byte{b})
 	return strings.Repeat(one, 32)
 }
+
+func TestPairRejectsOwnerFromAnotherPlatform(t *testing.T) {
+	m := NewMemory()
+	ctx := context.Background()
+	fp := repeatFP(0xab)
+	if _, err := m.Adopt(ctx, fp, "42"); err != nil {
+		t.Fatal(err)
+	}
+	_, code, err := m.Enroll(ctx, fp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := m.Pair(ctx, code, "telegram:42"); !errors.Is(err, ErrTaken) {
+		t.Fatalf("got %v", err)
+	}
+	if _, err := m.Adopt(ctx, fp, "telegram:42"); !errors.Is(err, ErrTaken) {
+		t.Fatalf("got %v", err)
+	}
+}

@@ -48,7 +48,7 @@ func (h *handlers) appJournal(w http.ResponseWriter, r *http.Request) {
 			if name == "" {
 				name = "Без имени"
 			}
-			out = append(out, map[string]any{"at": row.At.Format(time.RFC3339), "label": row.Label, "name": name})
+			out = append(out, map[string]any{"id": row.ID, "at": row.At.Format(time.RFC3339), "label": row.Label, "name": name, "status": row.Status, "updated_at": row.UpdatedAt.Format(time.RFC3339Nano)})
 		}
 		writeJSON(w, map[string]any{"commands": out})
 	case "people":

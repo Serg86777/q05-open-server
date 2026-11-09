@@ -110,12 +110,12 @@ func TestCommandRoundTrip(t *testing.T) {
 }
 
 func TestDashboardProjectsState(t *testing.T) {
-	raw := []byte(`[{"service_code":"car_condition","params":{"soc":60,"totalOdometer":5144,"remainedPowerMile":234,"lat":55.1,"lng":37.2,"driverDoor":1,"passengerDoor":0,"trunk":0,"lfTyrePressure":207,"environmentalTemp":121,"totalVoltage":3671,"batteryVoltage":141,"airStatus":1,"airConditioningSetTemperature":230,"airConditioningHairRatings":3,"vin":"SECRET","isInValidGps":0}}]`)
+	raw := []byte(`[{"service_code":"car_condition","params":{"soc":60,"totalOdometer":5144,"remainedPowerMile":234,"lat":55.1,"lng":37.2,"driverDoor":1,"passengerDoor":0,"trunk":0,"lfTyrePressure":207,"environmentalTemp":121,"totalVoltage":3671,"batteryVoltage":141,"airStatus":1,"airConditioningSetTemperature":11,"airConditioningHairRatings":3,"vin":"SECRET","isInValidGps":0}}]`)
 	dash := Project([][]byte{raw})
 	if dash["soc"] != 60 || dash["odometer_km"] != 514 || dash["range_km"] != 234 || dash["climate_set"] != 23.0 || dash["climate_fan"] != 3 || dash["climate_on"] != true {
 		t.Fatalf("%v", dash)
 	}
-	if dash["outside_c"] != 12.1 || dash["pack_v"] != 367.1 || dash["aux_v"] != 14.1 {
+	if dash["outside_c"] != 20.5 || dash["pack_v"] != 367.1 || dash["aux_v"] != 14.1 {
 		t.Fatalf("scale %v", dash)
 	}
 	if _, ok := dash["vin"]; ok {

@@ -1,6 +1,6 @@
 # Q05 / АвтоЧан — своё управление машиной
 
-Открытый контур: свой MQTT/HTTP-сервер, мини-приложение MAX, установщик на голову авто и локальный прокси `q05-link` на TBOX. Заводское облако Changan не требуется после перевода платы в `ENVIRON=test`.
+Открытый контур: свой MQTT/HTTP-сервер, мини-приложение MAX и Telegram, установщик на голову авто и локальный прокси `q05-link` на TBOX. Заводское облако Changan не требуется после перевода платы в `ENVIRON=test`.
 
 Это **не** официальный продукт производителя. Вы отвечаете за безопасность, доступы и соответствие местному законодательству.
 
@@ -32,10 +32,10 @@
 ## Требования
 
 - Go 1.24+
-- Node 20+ (сборка мини-приложения)
+- Node 20.19+ или 22.12+ (сборка мини-приложения)
 - Docker + Docker Compose (прод)
 - OpenSSL (сертификаты)
-- Android SDK build-tools 34 (сборка APK)
+- Android SDK build-tools 35.0.0 (сборка APK)
 - VPS с публичным DNS, порты **9961** (MQTT TLS), **8443** (issue TLS), **80/443** (HTTPS на HTTP API через nginx/caddy)
 - Бот в [MAX](https://max.ru) и токен платформы для мини-приложения
 
@@ -48,7 +48,7 @@
 
 Положите результат в `certs/`. `ca.key` никуда кроме сервера не копируйте.
 
-Смените `internal/issue/issue.go` → `Gate` на свой секрет **до** сборки `q05-link` и сервера (или задайте тот же `issue_gate` в конфиге сервера; плата шлёт константу из бинарника).
+При сборке сервера и полного APK задайте одинаковые `Q05_HOST` и `Q05_ISSUE_GATE`. Последний встраивается в `q05-link` и должен совпадать с `issue_gate` сервера. Это значение извлекается из APK и не является полноценным секретом.
 
 ## 2. Конфиг сервера
 
@@ -60,34 +60,39 @@ cp config/config.vps.example.json config/config.vps.json
 
 Заполните:
 
-- `public_url` — `https://ваш.домен`
+- `public_url` — публичный URL; если поле пустое, используется `https://<Q05_HOST>` из сборки
 - `bot_token` — длинная случайная строка
-- `max_token` / `max_bot` — из кабинета MAX
-- `issue_gate` — тот же, что `issue.Gate` в исходниках
+- `max_token` / `max_bot` — токен и имя бота MAX (необязательно)
+- `telegram_token` / `telegram_bot` — токен BotFather и имя бота Telegram (необязательно; имя также определяется через API)
+- `issue_gate` — тот же `Q05_ISSUE_GATE`, что при сборке APK; если поле пустое, используется значение из сборки сервера
 - `database_url` — как в compose
 - пути к `certs/`
+
+Telegram: создайте бота через BotFather, укажите публичный HTTPS-адрес сервера в `public_url` и задайте `telegram_token`. В чате бота доступна кнопка запуска Mini App. Если настроены оба бота, страница QR предложит выбрать мессенджер. Аккаунты MAX и Telegram независимы: уже привязанная машина не переносится автоматически. Для long polling Telegram webhook у бота должен быть отключён.
 
 ## 3. Мини-приложение
 
 ```bash
-cd web/miniapp
-npm ci
-npm run build
-cd ../..
+make frontend
 ```
 
-Сборка кладётся в `web/miniapp/dist` и вшивается в сервер через `web/miniapp/files.go`.
+Сборка кладётся в `web/miniapp/dist` и вшивается в сервер через `web/miniapp/files.go`. Цели `make build`, `make test` и `make docker` также предварительно собирают мини-приложение.
 
 ## 4. Сборка и запуск сервера
 
 ```bash
-go test ./...
-GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build -o q05-server.bin ./cmd/server
-docker build -t q05-server:local .
+make test
+export Q05_HOST=car.example.com
+export Q05_ISSUE_GATE=your-unique-gate
+make docker
 cd config
 # config.vps.json рядом с docker-compose.yml
 docker compose up -d
 ```
+
+Для сборки только бинарника используйте `make build`. Архитектуру можно изменить, например: `make build GOARCH=arm64`.
+
+Для переноса на сервер выполните `make archive` (при необходимости укажите `GOARCH=arm64`). Архив `q05-server-linux-amd64.tar.gz` содержит бинарник, Dockerfile, Compose и примеры конфигурации, но не содержит секреты и сертификаты. После распаковки на сервере создайте `config/config.vps.json`, разместите сертификаты в `certs/`, выполните `docker build -t q05-server:local .`, затем запустите Compose из каталога `config`.
 
 Снаружи:
 
@@ -95,6 +100,19 @@ docker compose up -d
 - `9961` и `8443` — напрямую на контейнер (MQTT и issue)
 
 Пример nginx: proxy `/` на `9962`, отдельные stream/listen для 9961/8443 при необходимости.
+
+### HTTPS через nginx-proxy и Let's Encrypt
+
+Вместо отдельного nginx можно запустить дополнение Compose. Домен должен указывать на VPS, а порты 80 и 443 должны быть свободны и доступны из интернета. Значение `public_url` в `config.vps.json` должно совпадать с `https://` и указанным доменом.
+
+```bash
+# Из каталога config; переменные нужны также для последующих команд compose.
+export Q05_DOMAIN=ваш.домен
+export ACME_EMAIL=you@example.com
+docker compose -f docker-compose.yml -f docker-compose.proxy.yml up -d
+```
+
+nginx-proxy направляет HTTPS на сервер, а acme-companion автоматически получает и продлевает сертификат Let's Encrypt. Сертификаты хранятся в Docker volumes; локальный CA из раздела 1 по-прежнему нужен для MQTT и issue. Оба контейнера имеют доступ к Docker socket — запускайте их только на доверенном сервере.
 
 ## 5. Заводской клиент на плате
 
@@ -106,26 +124,39 @@ docker compose up -d
 
 ## 6. Сборка APK
 
-Нужны Android SDK (`ANDROID_HOME` / `%LOCALAPPDATA%\Android\Sdk`), `javac` 17, Go.
+Нужны Python 3, Go, JDK 17 (включая `javac` и `keytool`), Android SDK Platform 34 и Build Tools 35.0.0. Укажите путь к SDK в `ANDROID_HOME` или `ANDROID_SDK_ROOT`; в Windows по умолчанию используется `%LOCALAPPDATA%\Android\Sdk`. При первой сборке загружаются Java-зависимости из Maven.
 
-В `apk/src/.../MainActivity.java` задайте свой `DEFAULT_HOST` / URL страницы.
+Для полного установщика положите пропатченный `wttspClient` в `kit/sidecar/wttspClient` и CA-сертификат в `certs/ca.crt`.
+
+`Q05_HOST` — имя DNS без схемы, порта и пути. `Q05_ISSUE_GATE` может содержать латинские буквы, цифры и символы `_.~-`. Задавайте те же значения, что при сборке сервера; оба обязательны для полного APK.
+
+Linux:
 
 ```bash
-# положите пропатченный wttspClient туда, куда смотрит build_apk.py
-# (по умолчанию kit/sidecar/wttspClient), и certs/ca.crt
-python apk/build_apk.py
+export Q05_HOST=car.example.com
+export Q05_ISSUE_GATE=your-unique-gate
+./build-android.sh          # оба APK
+./build-android.sh link     # только apk/q05-link.apk
+./build-android.sh net      # только apk-net/q05-net.apk
 ```
+
+Windows (Python Launcher `py`):
+
+```bat
+set "Q05_HOST=car.example.com"
+set "Q05_ISSUE_GATE=your-unique-gate"
+build-android.bat
+build-android.bat link
+build-android.bat net
+```
+
+При первой сборке создаётся локальный ключ подписи `debug.keystore` для каждого приложения. Сохраните его для установки обновлений поверх ранее установленного APK.
 
 На голове авто: установить APK, при необходимости `setprop vecentek.model 1`, открыть приложение → указать сервер → **Подключить** → отсканировать код в MAX.
 
 Кнопки: подключение/откат, мобильная сеть (APN), ADB (MCU mode 1/2).
 
-Только сеть и ADB (без сервера, QR и привязки):
-
-```bash
-python apk-net/build_apk.py
-# → apk-net/q05-net.apk  (пакет ru.q05.net, ставится рядом с полным установщиком)
-```
+Для сборки только `net` переменные не нужны. APK `q05-net` содержит только сеть и ADB, без сервера, QR и привязки; пакет `ru.q05.net` устанавливается рядом с полным установщиком.
 
 ## 7. Что делает install / restore на Redis
 
@@ -148,7 +179,7 @@ python apk-net/build_apk.py
 
 - Не оставляйте QR привязки на экране без присмотра — кто сканировал первым, тот владелец.
 - Включите PIN в мини-приложении.
-- Смените `issue.Gate` / `issue_gate`, `bot_token`.
+- Задайте собственные `Q05_ISSUE_GATE` / `issue_gate` и `bot_token`.
 - Не публикуйте `ca.key`, `*.vps.json`, готовый APK с вашим CA без нужды.
 - На TBOX часто пустой root по SSH в локалке головы — это угроза при доступе к голове/сети авто, не «из интернета».
 - Порт issue (`8443`) знает только тот, у кого gate и возможность поставить APK.

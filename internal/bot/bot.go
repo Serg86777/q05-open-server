@@ -307,8 +307,11 @@ func (b *Bot) forgetCard(chatID int64, messageID string) {
 }
 
 func (b *Bot) PairByStart(ctx context.Context, userID int64, payload string) string {
+	return b.PairByUser(ctx, maxbot.UserKey(userID), payload)
+}
+
+func (b *Bot) PairByUser(ctx context.Context, user, payload string) string {
 	payload = strings.ToLower(strings.TrimSpace(payload))
-	user := maxbot.UserKey(userID)
 	if user == "" {
 		return "Не вижу, кто открыл бота."
 	}
@@ -406,7 +409,7 @@ func IsFingerprint(s string) bool {
 
 func PublicErr(err error) string {
 	switch {
-	case errors.Is(err, store.ErrBadCode), errors.Is(err, fleet.ErrOffline), errors.Is(err, fleet.ErrSend), errors.Is(err, fleet.ErrNotOwner), errors.Is(err, store.ErrDID), errors.Is(err, store.ErrTaken), errors.Is(err, store.ErrTitle), errors.Is(err, fleet.ErrNoModel), errors.Is(err, fleet.ErrNoCommand):
+	case errors.Is(err, store.ErrBadCode), errors.Is(err, fleet.ErrOffline), errors.Is(err, fleet.ErrSend), errors.Is(err, fleet.ErrReplyTimeout), errors.Is(err, fleet.ErrCommandRejected), errors.Is(err, fleet.ErrClimateOff), errors.Is(err, fleet.ErrNotOwner), errors.Is(err, store.ErrDID), errors.Is(err, store.ErrTaken), errors.Is(err, store.ErrTitle), errors.Is(err, fleet.ErrNoModel), errors.Is(err, fleet.ErrNoCommand):
 		return err.Error()
 	case err.Error() == "отпечаток" || err.Error() == "человек":
 		return err.Error()

@@ -7,9 +7,16 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent
 PROJECT = ROOT.parent
-SDK = Path(os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT") or Path(os.environ["LOCALAPPDATA"]) / "Android" / "Sdk")
-BT = SDK / "build-tools" / "34.0.0"
+sdk_path = os.environ.get("ANDROID_HOME") or os.environ.get("ANDROID_SDK_ROOT")
+if not sdk_path and os.name == "nt" and os.environ.get("LOCALAPPDATA"):
+    sdk_path = str(Path(os.environ["LOCALAPPDATA"]) / "Android" / "Sdk")
+if not sdk_path:
+    raise SystemExit("Set ANDROID_HOME or ANDROID_SDK_ROOT to your Android SDK directory")
+SDK = Path(sdk_path)
+BT = SDK / "build-tools" / "35.0.0"
 ANDROID = SDK / "platforms" / "android-34" / "android.jar"
+if not ANDROID.is_file() or not BT.is_dir():
+    raise SystemExit(f"Install Android SDK platform 34 and build-tools 35.0.0 in {SDK}")
 WORK = ROOT / "build"
 JSCH = ROOT / "jsch-0.1.55.jar"
 JSCH_URL = "https://repo1.maven.org/maven2/com/jcraft/jsch/0.1.55/jsch-0.1.55.jar"

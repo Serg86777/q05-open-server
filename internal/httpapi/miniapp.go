@@ -20,7 +20,12 @@ import (
 
 func (h *handlers) appAuth(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
-	if h.d.MaxToken == "" {
+	token := h.d.MaxToken
+	telegram := r.Header.Get("X-Q05-Platform") == "telegram"
+	if telegram {
+		token = h.d.TelegramToken
+	}
+	if token == "" {
 		http.Error(w, "unauthorized", http.StatusUnauthorized)
 		return
 	}
@@ -29,7 +34,7 @@ func (h *handlers) appAuth(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "bad request", http.StatusBadRequest)
 		return
 	}
-	who, err := maxapp.Parse(string(body), h.d.MaxToken, time.Now())
+	who, err := maxapp.Parse(string(body), token, time.Now())
 	if err != nil {
 		kind := "unauthorized"
 		if errors.Is(err, maxapp.ErrStale) {
@@ -38,13 +43,21 @@ func (h *handlers) appAuth(w http.ResponseWriter, r *http.Request) {
 		writeAppErr(w, kind)
 		return
 	}
-	raw, exp := maxapp.Session(h.d.MaxToken, who.User, who.At, time.Now())
+	sessionToken := token
+	if telegram {
+		sessionToken = "telegram-session:" + token
+	}
+	raw, exp := maxapp.Session(sessionToken, who.User, who.At, time.Now())
 	maxAge := int(time.Until(exp).Seconds())
 	if maxAge < 1 {
 		maxAge = 1
 	}
+	cookieName := "q05_app"
+	if telegram {
+		cookieName = "q05_telegram_app"
+	}
 	http.SetCookie(w, &http.Cookie{
-		Name:     "q05_app",
+		Name:     cookieName,
 		Value:    raw,
 		Path:     "/app",
 		Expires:  exp,
@@ -55,7 +68,11 @@ func (h *handlers) appAuth(w http.ResponseWriter, r *http.Request) {
 	})
 	writeJSON(w, map[string]any{"name": who.Name, "expires": exp.Unix()})
 	if h.d.DB != nil {
-		if err := h.d.DB.RememberName(r.Context(), who.User, who.Name); err != nil {
+		user := who.User
+		if telegram {
+			user = "telegram:" + user
+		}
+		if err := h.d.DB.RememberName(r.Context(), user, who.Name); err != nil {
 			log.Printf("name: %v", err)
 		}
 	}
@@ -79,7 +96,21 @@ func (h *handlers) appCars(w http.ResponseWriter, r *http.Request) {
 	}
 	cars := make([]map[string]any, 0, len(rows))
 	for _, row := range rows {
-		cars = append(cars, h.appCar(r.Context(), user, row))
+		car := h.appCar(r.Context(), user, row)
+		carID, _ := row["car_id"].(string)
+		actions, err := h.d.DB.Commands(r.Context(), carID, 50)
+		if err != nil {
+			writeStoreErr(w, err)
+			return
+		}
+		recent := make([]map[string]any, 0, len(actions))
+		for _, action := range actions {
+			if action.ID != "" {
+				recent = append(recent, map[string]any{"id": action.ID, "label": action.Label, "status": action.Status, "late": action.Late})
+			}
+		}
+		car["recent_actions"] = recent
+		cars = append(cars, car)
 	}
 	writeJSON(w, map[string]any{"cars": cars})
 }
@@ -106,24 +137,33 @@ func (h *handlers) appCar(ctx context.Context, user string, row map[string]any) 
 	}
 	linked := h.d.Fleet.Linked(fp)
 	item["online"] = linked
+	updated, _ := body["updated_at"].(string)
+	if eventAt, ok := body["event_received_at"].(string); ok && eventAt != "" {
+		item["event_received_at"] = eventAt
+	}
+	if updated != "" {
+		item["updated_at"] = updated
+	}
 	if linked {
 		item["phase"] = "online"
-	} else if updated, ok := body["updated_at"].(string); ok && updated != "" {
+	} else if updated != "" {
 		item["phase"] = "stale"
-		item["updated_at"] = updated
 	}
 	state, _ := body["state"].(map[string]any)
 	for _, key := range []string{
 		"soc", "range_km", "odometer_km", "outside_c", "cabin_c", "climate_set", "climate_fan", "climate_on", "defrost",
+		"ignition_on", "shift_position",
 		"seat_heat_driver", "seat_heat_passenger", "seat_vent_driver", "seat_vent_passenger",
 		"trunk_open", "hood_open", "locked", "low_beam", "high_beam", "power_off", "aux_v", "pack_v", "lat", "lng", "gps_ok",
+		"rear_defrost", "rear_left_seat_heat_code", "rear_right_seat_heat_code", "position_lamp", "front_fog_lamp", "rear_fog_lamp", "turn_left", "turn_right",
 		"charging", "charge_kind", "charge_kw", "charge_min",
+		"motors", "battery_extremes", "battery_voltages", "battery_temperatures", "alarms", "state_changed_at",
 	} {
 		if v, ok := state[key]; ok && v != nil {
 			item[key] = v
 		}
 	}
-	for _, key := range []string{"doors", "windows", "tyres_kpa"} {
+	for _, key := range []string{"doors", "windows", "tyres_kpa", "tyre_warnings"} {
 		if group, ok := state[key].(map[string]any); ok {
 			item[key] = group
 		}
@@ -199,11 +239,11 @@ func (h *handlers) appCommand(w http.ResponseWriter, r *http.Request) {
 			Mode      string `json:"mode"`
 		} `json:"seat"`
 		Reserve *struct {
-			ID      string `json:"task_id"`
-			Time    string `json:"time"`
-			Weeks   string `json:"weeks"`
-			Celsius int    `json:"celsius"`
-			Active  bool   `json:"active"`
+			ID      string  `json:"task_id"`
+			Time    string  `json:"time"`
+			Weeks   string  `json:"weeks"`
+			Celsius float64 `json:"celsius"`
+			Active  bool    `json:"active"`
 		} `json:"reserve"`
 	}
 	if err := readJSON(r, &body); err != nil {
@@ -221,6 +261,7 @@ func (h *handlers) appCommand(w http.ResponseWriter, r *http.Request) {
 	}
 	params := cmd.Params
 	label := cmd.Label
+	var requests []vehicle.Request
 	switch body.Code {
 	case "OpenAir":
 		if body.Air == nil {
@@ -263,7 +304,7 @@ func (h *handlers) appCommand(w http.ResponseWriter, r *http.Request) {
 			var off map[string]any
 			off, err = vehicle.SeatCommand(vehicle.Seat{Mode: other})
 			if err == nil {
-				_, err = h.d.Fleet.Command(r.Context(), user, body.CarID, vehicle.Request{
+				requests = append(requests, vehicle.Request{
 					Service: cmd.Service,
 					Code:    cmd.CarCode(),
 					Params:  off,
@@ -276,32 +317,57 @@ func (h *handlers) appCommand(w http.ResponseWriter, r *http.Request) {
 			http.Error(w, "расписание", http.StatusBadRequest)
 			return
 		}
-		plan := vehicle.AirPlan{
-			ID:      body.Reserve.ID,
-			Time:    body.Reserve.Time,
-			Weeks:   body.Reserve.Weeks,
-			Celsius: body.Reserve.Celsius,
-			Active:  body.Reserve.Active,
-		}
-		params, err = vehicle.ReserveAir(plan)
-		label = vehicle.ReservePhrase(plan)
+		params, err = vehicle.ReserveAir(vehicle.AirPlan{
+			ID: body.Reserve.ID, Time: body.Reserve.Time, Weeks: body.Reserve.Weeks,
+			Celsius: body.Reserve.Celsius, Active: body.Reserve.Active,
+		})
+		label = "Расписание климата"
 	}
 	if err != nil {
-		http.Error(w, err.Error(), http.StatusBadRequest)
+		if errors.Is(err, fleet.ErrReplyTimeout) || errors.Is(err, fleet.ErrCommandRejected) || errors.Is(err, fleet.ErrSend) {
+			writeAppCommandErr(w, err)
+		} else {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+		}
 		return
 	}
-	_, err = h.d.Fleet.Command(r.Context(), user, body.CarID, vehicle.Request{
+	requests = append(requests, vehicle.Request{
 		Service: cmd.Service,
 		Code:    cmd.CarCode(),
 		Params:  params,
 		Confirm: true,
 	})
+	_, err = h.d.Fleet.CommandAction(r.Context(), user, body.CarID, cmd.Code, label, requests)
 	if err != nil {
+		writeAppCommandErr(w, err)
+		return
+	}
+	writeJSON(w, map[string]any{"ok": true})
+}
+
+func writeAppCommandErr(w http.ResponseWriter, err error) {
+	status := ""
+	switch {
+	case errors.Is(err, fleet.ErrReplyTimeout):
+		status = "unknown"
+	case errors.Is(err, fleet.ErrCommandRejected):
+		status = "rejected"
+	case errors.Is(err, fleet.ErrSend):
+		status = "send_failed"
+	}
+	if status == "" {
 		writeStoreErr(w, err)
 		return
 	}
-	h.d.Fleet.RecordCommand(r.Context(), user, body.CarID, cmd.Code, label)
-	writeJSON(w, map[string]any{"ok": true})
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(http.StatusConflict)
+	body := map[string]any{"status": status, "error": err.Error()}
+	var rejected *fleet.CommandRejectedError
+	if errors.As(err, &rejected) {
+		body["code"] = rejected.Code
+		body["message"] = rejected.Message
+	}
+	_ = json.NewEncoder(w).Encode(body)
 }
 
 func seatMode(raw string) (int, error) {
@@ -318,14 +384,26 @@ func seatMode(raw string) (int, error) {
 }
 
 func (h *handlers) appUser(r *http.Request) (string, error) {
-	if h.d.MaxToken == "" {
-		return "", maxapp.ErrDenied
+	telegram := r.Header.Get("X-Q05-Platform") == "telegram"
+	token, name := h.d.MaxToken, "q05_app"
+	if telegram {
+		token, name = h.d.TelegramToken, "q05_telegram_app"
+		if token != "" {
+			token = "telegram-session:" + token
+		}
 	}
-	cookie, err := r.Cookie("q05_app")
+	cookie, err := r.Cookie(name)
 	if err != nil || cookie.Value == "" {
 		return "", maxapp.ErrDenied
 	}
-	return maxapp.User(h.d.MaxToken, cookie.Value, time.Now())
+	user, err := maxapp.User(token, cookie.Value, time.Now())
+	if err != nil {
+		return "", err
+	}
+	if telegram {
+		user = "telegram:" + user
+	}
+	return user, nil
 }
 
 func writeAppErr(w http.ResponseWriter, kind string) {

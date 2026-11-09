@@ -25,6 +25,7 @@ ALTER TABLE cars ADD COLUMN IF NOT EXISTS title TEXT NOT NULL DEFAULT '';
 ALTER TABLE cars ADD COLUMN IF NOT EXISTS seen_at TIMESTAMPTZ;
 ALTER TABLE cars ADD COLUMN IF NOT EXISTS report JSONB;
 ALTER TABLE cars ADD COLUMN IF NOT EXISTS report_at TIMESTAMPTZ;
+ALTER TABLE cars ADD COLUMN IF NOT EXISTS event_received_at TIMESTAMPTZ;
 CREATE TABLE IF NOT EXISTS people (
     max_user_id TEXT PRIMARY KEY,
     name TEXT NOT NULL DEFAULT ''
@@ -39,6 +40,24 @@ CREATE TABLE IF NOT EXISTS command_log (
     at TIMESTAMPTZ NOT NULL
 );
 CREATE INDEX IF NOT EXISTS command_log_car_idx ON command_log (car_id, at DESC);
+ALTER TABLE command_log ADD COLUMN IF NOT EXISTS action_id TEXT UNIQUE;
+ALTER TABLE command_log ADD COLUMN IF NOT EXISTS status TEXT NOT NULL DEFAULT '';
+ALTER TABLE command_log ADD COLUMN IF NOT EXISTS updated_at TIMESTAMPTZ;
+ALTER TABLE command_log ADD COLUMN IF NOT EXISTS expected INTEGER NOT NULL DEFAULT 1;
+ALTER TABLE command_log ADD COLUMN IF NOT EXISTS finished BOOLEAN NOT NULL DEFAULT false;
+ALTER TABLE command_log ADD COLUMN IF NOT EXISTS late BOOLEAN NOT NULL DEFAULT false;
+CREATE TABLE IF NOT EXISTS command_send (
+    request_id TEXT PRIMARY KEY,
+    action_id TEXT NOT NULL REFERENCES command_log(action_id),
+    car_id TEXT NOT NULL,
+    code TEXT NOT NULL,
+    status TEXT NOT NULL,
+    ambiguous BOOLEAN NOT NULL DEFAULT false
+);
+CREATE INDEX IF NOT EXISTS command_send_car_code ON command_send (car_id, code);
+CREATE TABLE IF NOT EXISTS command_ambiguity (
+    car_id TEXT NOT NULL, code TEXT NOT NULL, PRIMARY KEY (car_id, code)
+);
 CREATE TABLE IF NOT EXISTS gps_log (
     id BIGSERIAL PRIMARY KEY,
     car_id TEXT NOT NULL,
@@ -171,6 +190,16 @@ func (p *PG) Pair(ctx context.Context, code, maxUserID string) (string, string, 
 		RETURNING id`, carID, fp).Scan(&carID)
 	if err != nil {
 		return "", "", err
+	}
+	if _, err = tx.Exec(ctx, `SELECT id FROM cars WHERE id = $1 FOR UPDATE`, carID); err != nil {
+		return "", "", err
+	}
+	var taken bool
+	if err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM members WHERE car_id = $1 AND (max_user_id LIKE 'telegram:%') <> ($2 LIKE 'telegram:%'))`, carID, user).Scan(&taken); err != nil {
+		return "", "", err
+	}
+	if taken {
+		return "", "", ErrTaken
 	}
 	if _, err = tx.Exec(ctx, `
 		INSERT INTO members (max_user_id, car_id, role) VALUES ($1, $2, 'owner')

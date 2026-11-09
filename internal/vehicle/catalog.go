@@ -24,8 +24,8 @@ func b216Commands() []Command {
 	return []Command{
 		// cmdOpenWindow reads only openWindDeg. 5…12 is a crack (CAN mode 3),
 		// 98 and above is fully open (CAN mode 2). 13…97 is logged invalid.
-		// 100 is the full-open value. WindowSlit is the same crack with no field.
-		{Label: "Открыть окна", Code: "OpenWindow", Service: "BDC_Service", Params: map[string]any{"openWindDeg": 100}},
+		// WindowSlit is the same crack with no field.
+		{Label: "Открыть окна", Code: "OpenWindow", Service: "BDC_Service", Params: map[string]any{"openWindDeg": 11}},
 		{Label: "Проветрить окна", Code: "WindowSlit", Service: "BDC_Service"},
 		{Label: "Закрыть окна", Code: "CloseWindow", Service: "BDC_Service"},
 		{Label: "Открыть двери", Code: "UnlockDoor", Wire: "DoorLockControl", Service: "BDC_Service", Params: map[string]any{"driverDoorLockStatus": 1}},

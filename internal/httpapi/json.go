@@ -30,7 +30,7 @@ func writeStoreErr(w http.ResponseWriter, err error) {
 		http.Error(w, err.Error(), http.StatusGone)
 	case errors.Is(err, fleet.ErrNotOwner):
 		http.Error(w, err.Error(), http.StatusForbidden)
-	case errors.Is(err, fleet.ErrOffline), errors.Is(err, fleet.ErrSend), errors.Is(err, store.ErrDID), errors.Is(err, store.ErrTaken):
+	case errors.Is(err, fleet.ErrOffline), errors.Is(err, fleet.ErrSend), errors.Is(err, fleet.ErrReplyTimeout), errors.Is(err, fleet.ErrCommandRejected), errors.Is(err, fleet.ErrClimateOff), errors.Is(err, store.ErrDID), errors.Is(err, store.ErrTaken):
 		http.Error(w, err.Error(), http.StatusConflict)
 	default:
 		http.Error(w, bot.PublicErr(err), http.StatusBadRequest)

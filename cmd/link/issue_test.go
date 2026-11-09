@@ -21,6 +21,9 @@ import (
 )
 
 func TestEnsureIssuedOnce(t *testing.T) {
+	previousGate := issue.Gate
+	issue.Gate = "test-gate"
+	t.Cleanup(func() { issue.Gate = previousGate })
 	caKey, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		t.Fatal(err)

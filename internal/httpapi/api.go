@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"crypto/hmac"
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -101,33 +102,45 @@ func (h *handlers) commandAPI(w http.ResponseWriter, r *http.Request) {
 		writeStoreErr(w, err)
 		return
 	}
-	h.d.Fleet.RecordCommand(r.Context(), body.MaxUserID, body.CarID, body.Code, body.Code)
 	writeJSON(w, result)
 }
 
 func (h *handlers) pairPage(w http.ResponseWriter, r *http.Request) {
 	code := strings.ToLower(strings.TrimSpace(r.PathValue("code")))
 	if r.Method == http.MethodGet {
-		if bot.IsFingerprint(code) {
-			if h.d.Bot != nil {
-				if link, ok := h.d.Bot.BotLink(r.Context(), code); ok {
-					w.Header().Set("Cache-Control", "no-store")
-					http.Redirect(w, r, link, http.StatusFound)
-					return
-				}
-			}
-		} else if h.d.Bot != nil {
-			if link, ok := h.d.Bot.BotLink(r.Context(), code); ok {
+		var maxLink, telegramLink string
+		if h.d.Bot != nil {
+			maxLink, _ = h.d.Bot.BotLink(r.Context(), code)
+		}
+		if h.d.TelegramBot != nil {
+			telegramLink, _ = h.d.TelegramBot.Link(code)
+		}
+		if maxLink != "" || telegramLink != "" {
+			if !bot.IsFingerprint(code) {
 				if _, _, err := h.d.DB.Lookup(r.Context(), code); err != nil {
 					w.Header().Set("Content-Type", "text/html; charset=utf-8")
 					page(w, "Не вышло", bot.PublicErr(err), false)
 					return
 				}
-				w.Header().Set("Cache-Control", "no-store")
-				http.Redirect(w, r, link, http.StatusFound)
+			}
+			w.Header().Set("Cache-Control", "no-store")
+			if maxLink == "" {
+				http.Redirect(w, r, telegramLink, http.StatusFound)
 				return
 			}
+			if telegramLink == "" {
+				http.Redirect(w, r, maxLink, http.StatusFound)
+				return
+			}
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			fmt.Fprintf(w, `<!doctype html><meta charset=utf-8><title>Привязка</title><body style="font-family:sans-serif;background:#0c1218;color:#fff;padding:32px"><h1>Выберите мессенджер</h1><p><a href="%s">MAX</a></p><p><a href="%s">Telegram</a></p>`, html(maxLink), html(telegramLink))
+			return
 		}
+	}
+
+	if h.d.MaxToken != "" || h.d.TelegramToken != "" {
+		http.Error(w, "Бот временно недоступен", http.StatusServiceUnavailable)
+		return
 	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if r.Method == http.MethodPost {

@@ -1,6 +1,7 @@
 package store
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -8,6 +9,49 @@ import (
 
 	"github.com/jackc/pgx/v5"
 )
+
+func (p *PG) SaveEventReceived(ctx context.Context, fingerprint string, at time.Time) error {
+	fp, err := normalizeFP(fingerprint)
+	if err != nil {
+		return err
+	}
+	_, err = p.pool.Exec(ctx, `UPDATE cars SET event_received_at = GREATEST(event_received_at, $2) WHERE fingerprint = $1`, fp, at.UTC())
+	return err
+}
+
+func (p *PG) EventReceived(ctx context.Context, carID string) (time.Time, error) {
+	var at *time.Time
+	err := p.pool.QueryRow(ctx, `SELECT event_received_at FROM cars WHERE id = $1`, carID).Scan(&at)
+	if errors.Is(err, pgx.ErrNoRows) || err == nil && at == nil {
+		return time.Time{}, nil
+	}
+	if err != nil {
+		return time.Time{}, err
+	}
+	return at.UTC(), nil
+}
+
+func (m *Memory) SaveEventReceived(_ context.Context, fingerprint string, at time.Time) error {
+	fp, err := normalizeFP(fingerprint)
+	if err != nil {
+		return err
+	}
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if car := m.byFP[fp]; car != nil && at.After(car.eventReceivedAt) {
+		car.eventReceivedAt = at.UTC()
+	}
+	return nil
+}
+
+func (m *Memory) EventReceived(_ context.Context, carID string) (time.Time, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if car := m.byID[carID]; car != nil {
+		return car.eventReceivedAt, nil
+	}
+	return time.Time{}, nil
+}
 
 func (p *PG) SaveReport(ctx context.Context, fingerprint string, patch map[string]any, at time.Time) error {
 	fp, err := normalizeFP(fingerprint)
@@ -31,7 +75,7 @@ func (p *PG) SaveReport(ctx context.Context, fingerprint string, patch map[strin
 	if prev != nil {
 		raw = *prev
 	}
-	merged, err := mergeReport(raw, patch)
+	merged, err := mergeReport(raw, patch, at)
 	if err != nil {
 		return err
 	}
@@ -69,7 +113,7 @@ func (m *Memory) SaveReport(_ context.Context, fingerprint string, patch map[str
 	if car == nil {
 		return nil
 	}
-	merged, err := mergeReport(car.report, patch)
+	merged, err := mergeReport(car.report, patch, at)
 	if err != nil {
 		return err
 	}
@@ -107,10 +151,38 @@ func decodeReport(raw []byte, at *time.Time) (map[string]any, time.Time, error) 
 	return state, when, nil
 }
 
-func mergeReport(prev []byte, patch map[string]any) ([]byte, error) {
+func mergeReport(prev []byte, patch map[string]any, at time.Time) ([]byte, error) {
 	base := map[string]any{}
 	if len(prev) > 0 && json.Unmarshal(prev, &base) != nil {
 		base = map[string]any{}
+	}
+	times, _ := base["state_changed_at"].(map[string]any)
+	if times == nil {
+		times = map[string]any{}
+	}
+	stamp := func(path string, previous, next any, exists bool) {
+		if next == nil {
+			return
+		}
+		before, err1 := json.Marshal(previous)
+		after, err2 := json.Marshal(next)
+		if err1 == nil && err2 == nil && (!exists || !bytes.Equal(before, after)) {
+			times[path] = at.UTC().Format(time.RFC3339)
+		}
+	}
+	for _, key := range []string{"ignition_on", "power_off", "climate_on", "trunk_open", "hood_open", "high_beam", "low_beam", "rear_defrost"} {
+		if value, ok := patch[key]; ok {
+			old, exists := base[key]
+			stamp(key, old, value, exists)
+		}
+	}
+	for _, key := range []string{"doors", "windows", "tyre_warnings"} {
+		group, _ := patch[key].(map[string]any)
+		oldGroup, _ := base[key].(map[string]any)
+		for inner, value := range group {
+			old, exists := oldGroup[inner]
+			stamp(key+"."+inner, old, value, exists)
+		}
 	}
 	for key, value := range patch {
 		group, ok := value.(map[string]any)
@@ -128,6 +200,9 @@ func mergeReport(prev []byte, patch map[string]any) ([]byte, error) {
 			}
 		}
 		base[key] = dst
+	}
+	if len(times) > 0 {
+		base["state_changed_at"] = times
 	}
 	return json.Marshal(base)
 }

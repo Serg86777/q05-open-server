@@ -16,11 +16,12 @@ type Message struct {
 }
 
 type CommandReply struct {
-	At      time.Time `json:"at"`
-	Code    int       `json:"code"`
-	Success bool      `json:"success"`
-	Command string    `json:"command"`
-	Msg     string    `json:"msg"`
+	At           time.Time `json:"at"`
+	Code         int       `json:"code"`
+	Success      bool      `json:"success"`
+	Command      string    `json:"command"`
+	Msg          string    `json:"msg"`
+	ServiceReqID string    `json:"service_req_id,omitempty"`
 }
 
 type Session struct {
@@ -38,6 +39,10 @@ type Session struct {
 	VIN        string
 	Messages   []Message
 	LastReply  *CommandReply
+	waitCode   string
+	waitID     string
+	waitIDLess bool
+	waitReply  chan CommandReply
 }
 
 func (s *Session) Send(typ, flags byte, body []byte) error {
@@ -57,32 +62,75 @@ func (s *Session) Remember(topic string, payload []byte) {
 }
 
 func (s *Session) NoteReply(plain []byte) {
-	reply := ParseReply(plain)
-	if reply == nil {
-		return
+	for _, reply := range ParseReplies(plain) {
+		s.Mu.Lock()
+		s.LastReply = &reply
+		if s.waitReply != nil && s.waitCode == reply.Command && ((reply.ServiceReqID != "" && reply.ServiceReqID == s.waitID) || (reply.ServiceReqID == "" && s.waitIDLess)) {
+			select {
+			case s.waitReply <- reply:
+			default:
+			}
+		}
+		s.Mu.Unlock()
 	}
+}
+
+// WaitForReply registers before publishing so a fast response cannot be missed.
+func (s *Session) WaitForReply(code, id string, allowIDLess bool) (<-chan CommandReply, func()) {
 	s.Mu.Lock()
-	s.LastReply = reply
+	ch := make(chan CommandReply, 1)
+	s.waitCode, s.waitReply = code, ch
+	s.waitID, s.waitIDLess = id, allowIDLess
 	s.Mu.Unlock()
+	return ch, func() {
+		s.Mu.Lock()
+		if s.waitReply == ch {
+			s.waitReply, s.waitCode, s.waitID = nil, "", ""
+		}
+		s.Mu.Unlock()
+	}
 }
 
 func ParseReply(plain []byte) *CommandReply {
-	var rows []struct {
-		Code        int    `json:"code"`
-		Success     bool   `json:"success"`
-		CommandCode string `json:"command_code"`
-		Msg         string `json:"msg"`
-	}
-	if json.Unmarshal(plain, &rows) != nil || len(rows) == 0 || rows[0].CommandCode == "" {
+	replies := ParseReplies(plain)
+	if len(replies) == 0 {
 		return nil
 	}
-	return &CommandReply{
-		At:      time.Now().UTC(),
-		Code:    rows[0].Code,
-		Success: rows[0].Success,
-		Command: rows[0].CommandCode,
-		Msg:     rows[0].Msg,
+	return &replies[0]
+}
+
+func ParseReplies(plain []byte) []CommandReply {
+	var rows []struct {
+		Code         *int   `json:"code"`
+		Success      *bool  `json:"success"`
+		CommandCode  string `json:"command_code"`
+		Msg          string `json:"msg"`
+		ServiceReqID string `json:"service_req_id"`
 	}
+	if json.Unmarshal(plain, &rows) != nil {
+		return nil
+	}
+	var replies []CommandReply
+	for _, row := range rows {
+		if row.CommandCode == "" || (row.Code == nil && row.Success == nil) {
+			continue
+		}
+		reply := CommandReply{
+			At:           time.Now().UTC(),
+			Command:      row.CommandCode,
+			Msg:          row.Msg,
+			ServiceReqID: row.ServiceReqID,
+		}
+		if row.Code != nil {
+			reply.Code = *row.Code
+			reply.Success = *row.Code == 200
+		}
+		if row.Success != nil {
+			reply.Success = *row.Success
+		}
+		replies = append(replies, reply)
+	}
+	return replies
 }
 
 func RedactLogin(payload []byte) []byte {

@@ -474,6 +474,7 @@ func (s *Server) SendCommand(req vehicle.Request) (map[string]any, error) {
 		if err := s.PublishLab(topic, body); err != nil {
 			return nil, err
 		}
+		log.Printf("command sent tuid=%q did=%q request=%q topic=%q body=%s", "", did, reqID, topic, plain)
 	}
 	return map[string]any{"topics": topics, "request": reqID}, nil
 }

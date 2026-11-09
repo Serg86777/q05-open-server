@@ -6,10 +6,27 @@ import "encoding/json"
 // Door value 1 is open. A VIN in the raw report is not copied out.
 func Project(payloads [][]byte) map[string]any {
 	params := map[string]any{}
-	for _, raw := range payloads {
-		mergeParams(params, raw)
-	}
 	out := map[string]any{}
+	for _, raw := range payloads {
+		message := map[string]any{}
+		mergeParams(message, raw)
+		// Incremental BDC reports use the shorter names; full reports also
+		// include Degree fields, which take precedence within that report.
+		for degree, short := range map[string]string{
+			"leftAnteriorWindowDegree": "diverWindow", "rightAnteriorWindowDegree": "passengerWindow",
+			"leftRearWindowDegree": "leftRearWindow", "rightRearWindowDegree": "rightRearWindow",
+		} {
+			if _, ok := number(message, degree); !ok {
+				if v, ok := number(message, short); ok && v >= 0 && v <= 100 {
+					message[degree] = v
+				}
+			}
+		}
+		decodeDiagnostics(out, message)
+		for key, value := range message {
+			params[key] = value
+		}
+	}
 	putInt(out, "soc", params, "soc")
 	putInt(out, "range_km", params, "remainedPowerMile")
 	if v, ok := number(params, "totalOdometer"); ok && v >= 0 {
@@ -17,21 +34,30 @@ func Project(payloads [][]byte) map[string]any {
 	}
 	putInt(out, "speed", params, "vehicleSpeed")
 	putInt(out, "heading", params, "heading")
+	if v, ok := number(params, "shiftPosition"); ok {
+		out["shift_position"] = v
+	}
+	if v, ok := number(params, "carStatus"); ok {
+		out["ignition_on"] = nil
+		if v == 1 || v == 2 {
+			out["ignition_on"] = v == 1
+		}
+	}
 	if v, ok := number(params, "environmentalTemp"); ok {
-		if v >= 60 {
-			v = v / 10
-		}
-		out["outside_c"] = round1(v)
+		out["outside_c"] = round1((v - 80) / 2)
 	}
-	if v, ok := number(params, "floatTemperature"); ok && v > -40 && v < 80 {
-		out["cabin_c"] = round1(v)
+	if v, ok := number(params, "vehicleTemperature"); ok {
+		out["cabin_c"] = round1((v - 80) / 2)
 	}
-	if v, ok := number(params, "airConditioningSetTemperature"); ok {
-		if v >= 160 && v <= 320 {
-			v = v / 10
-		}
-		if v >= 16 && v <= 32 {
-			out["climate_set"] = round1(v)
+	v, ok := number(params, "airConditioningSetTemperature")
+	if !ok {
+		v, ok = number(params, "floatTemperature")
+	}
+	if ok {
+		// 17.5 and 32.5 are API sentinels for Lo and Hi.
+		out["climate_set"] = nil
+		if v >= 0 && v <= 30 && v == float64(int(v)) {
+			out["climate_set"] = 17.5 + v/2
 		}
 	}
 	if v, ok := number(params, "airConditioningHairRatings"); ok && v >= 1 && v <= 8 {
@@ -77,10 +103,14 @@ func Project(payloads [][]byte) map[string]any {
 		"rear_right": intOrNil(params, "rightRearWindowDegree"),
 	}
 	out["tyres_kpa"] = map[string]any{
-		"fl": intOrNil(params, "lfTyrePressure"),
-		"fr": intOrNil(params, "rfTyrePressure"),
-		"rl": intOrNil(params, "lrTyrePressure"),
-		"rr": intOrNil(params, "rrTyrePressure"),
+		"fl": tyreKPa(params, "lfTyrePressure"),
+		"fr": tyreKPa(params, "rfTyrePressure"),
+		"rl": tyreKPa(params, "lrTyrePressure"),
+		"rr": tyreKPa(params, "rrTyrePressure"),
+	}
+	out["tyre_warnings"] = map[string]any{
+		"fl": intOrNil(params, "lfPressureWarning"), "fr": intOrNil(params, "rfPressureWarning"),
+		"rl": intOrNil(params, "lrPressureWarning"), "rr": intOrNil(params, "rrPressureWarning"),
 	}
 	if v, ok := isOn(params, "trunk"); ok {
 		out["trunk_open"] = v
@@ -100,10 +130,28 @@ func Project(payloads [][]byte) map[string]any {
 	if v, ok := isOn(params, "frontDefrostStatus"); ok {
 		out["defrost"] = v
 	}
+	for name, field := range map[string]string{
+		"rear_defrost": "rearDefrosterSwitch", "position_lamp": "positionLamp",
+		"front_fog_lamp": "frontFoglamp", "rear_fog_lamp": "rearFoglamp",
+		"turn_left": "turnLndicatorLeft", "turn_right": "turnLndicatorRight",
+	} {
+		if v, ok := number(params, field); ok && (v == 0 || v == 1) {
+			out[name] = v == 1
+		}
+	}
+	putInt(out, "rear_left_seat_heat_code", params, "leftBackSeatHeatStatus")
+	putInt(out, "rear_right_seat_heat_code", params, "rightBackSeatHeatStatus")
 	putSeat(out, "seat_heat_driver", "seat_vent_driver", params, "driverSeatHeatStatus", "driverSeatAirStatus")
 	putSeat(out, "seat_heat_passenger", "seat_vent_passenger", params, "passengerSeatHeatStatus", "passengerSeatAirStatus")
 	fillCharge(out, params)
 	return out
+}
+
+func tyreKPa(params map[string]any, key string) any {
+	if v, ok := number(params, key); ok && v >= 0 {
+		return round1(v * 1.35)
+	}
+	return nil
 }
 
 // Useful reports whether a projection carries any reading.

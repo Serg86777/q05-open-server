@@ -10,9 +10,27 @@ import (
 	"testing"
 	"time"
 
+	"q05/internal/fleet"
 	"q05/internal/mqtt"
 	"q05/internal/protocol"
 )
+
+func TestCommandRejectionIncludesVehicleError(t *testing.T) {
+	rec := httptest.NewRecorder()
+	writeAppCommandErr(rec, &fleet.CommandRejectedError{Code: 1032, Message: "电源挡位不为OFF挡"})
+	var body struct {
+		Status  string `json:"status"`
+		Error   string `json:"error"`
+		Code    int    `json:"code"`
+		Message string `json:"message"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
+		t.Fatal(err)
+	}
+	if rec.Code != http.StatusConflict || body.Status != "rejected" || body.Code != 1032 || body.Message != "电源挡位不为OFF挡" || body.Error != "cmdRejected (1032): Режим питания не OFF" {
+		t.Fatalf("response: %d %+v", rec.Code, body)
+	}
+}
 
 func TestMiniAppAuthThenCars(t *testing.T) {
 	_, _, mux, _, mem := testApp(t, "bot-secret", "", "")
@@ -197,12 +215,28 @@ func TestPresenceFollowsTheSocket(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := mem.SaveReport(t.Context(), fp, map[string]any{"soc": 10.0}, time.Now().Add(-2*time.Hour)); err != nil {
+	if err := mem.SaveReport(t.Context(), fp, map[string]any{"soc": 10.0, "alarms": map[string]any{"level": 2, "mask": 8192}, "motors": []any{map[string]any{"number": 1}}, "rear_defrost": true, "position_lamp": false, "ignition_on": false, "shift_position": 9, "tyre_warnings": map[string]any{"fl": 2}, "windows": map[string]any{"driver": 20}}, time.Now().Add(-2*time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	eventAt := time.Now().UTC().Truncate(time.Second)
+	if err := mem.SaveEventReceived(t.Context(), fp, eventAt); err != nil {
 		t.Fatal(err)
 	}
 	h := &handlers{d: Deps{Fleet: svc, DB: mem, MaxToken: "bot-secret"}}
 	row := map[string]any{"car_id": carID}
 	quiet := h.appCar(t.Context(), "42", row)
+	if quiet["event_received_at"] != eventAt.Format(time.RFC3339) {
+		t.Fatalf("missing event receipt: %+v", quiet)
+	}
+	if quiet["alarms"] == nil || quiet["motors"] == nil {
+		t.Fatalf("missing diagnostics: %+v", quiet)
+	}
+	if quiet["rear_defrost"] != true || quiet["position_lamp"] != false || quiet["tyre_warnings"].(map[string]any)["fl"] != float64(2) || quiet["windows"].(map[string]any)["driver"] != float64(20) {
+		t.Fatalf("missing body telemetry: %+v", quiet)
+	}
+	if quiet["ignition_on"] != false || quiet["shift_position"] != float64(9) {
+		t.Fatalf("missing ignition or shift position: %+v", quiet)
+	}
 	if quiet["phase"] != "stale" || quiet["online"] != false {
 		t.Fatalf("old report %+v", quiet)
 	}
@@ -212,6 +246,9 @@ func TestPresenceFollowsTheSocket(t *testing.T) {
 	shown := h.appCar(t.Context(), "42", row)
 	if shown["phase"] != "online" || shown["online"] != true {
 		t.Fatalf("connected %+v", shown)
+	}
+	if shown["updated_at"] == nil || shown["updated_at"] != quiet["updated_at"] {
+		t.Fatalf("report time missing while connected: %+v", shown)
 	}
 
 	srv.ForceOffline(live)

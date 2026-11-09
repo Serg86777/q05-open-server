@@ -3,6 +3,7 @@
 .env.*
 !.env.example
 *.pem
+!internal/maxbot/russian_trusted_root_ca.pem
 *.p12
 *.pfx
 *.jks
@@ -78,6 +79,7 @@ dumps/
 *.bin
 q05-server
 q05-server.bin
+/q05-server-*.tar.gz
 q05-link
 q05-link.bin
 q05-net.apk
@@ -108,3 +110,6 @@ Temp/
 .tmp-restore/
 *.log
 *.tmp
+# Python bytecode
+__pycache__/
+*.py[cod]

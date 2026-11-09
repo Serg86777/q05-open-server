@@ -1,6 +1,9 @@
 package vehicle
 
-import "testing"
+import (
+	"encoding/json"
+	"testing"
+)
 
 func TestSeatCommandEncodesHeatAndVent(t *testing.T) {
 	params, err := SeatCommand(Seat{LeftHeat: 2, RightVent: 0, Mode: 1})
@@ -41,18 +44,48 @@ func TestSeatLevelsComeFromTheReport(t *testing.T) {
 }
 
 func TestReserveAirUsesTheScheduleFields(t *testing.T) {
-	params, err := ReserveAir(AirPlan{ID: "1", Time: "7:45", Weeks: "1,2,3,4,5", Celsius: 20, Active: true})
+	params, err := reserveAirTactic(AirPlan{ID: "1", Time: "7:45", Weeks: "1,2,3,4,5", Celsius: 20, Active: true})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if params["orderStartTime"] != "2024-01-01 07-45-00" || params["repetitionCycle"] != "1,2,3,4,5" || params["airTemperature"] != 200 || params["airRunTime"] != 10 || params["strategyID"] != "1" || params["opration"] != 2 || params["status"] != 1 || params["airMode"] != 1 || params["airOption"] != 1 {
 		t.Fatalf("%v", params)
 	}
-	sunday, err := ReserveAir(AirPlan{ID: "1", Time: "07:45", Weeks: "1,7", Celsius: 20})
+	sunday, err := reserveAirTactic(AirPlan{ID: "1", Time: "07:45", Weeks: "1,7", Celsius: 20})
 	if err != nil || sunday["repetitionCycle"] != "1,0" {
 		t.Fatalf("%v %v", sunday, err)
 	}
-	if _, err := ReserveAir(AirPlan{ID: "1", Time: "07:45", Weeks: "8", Celsius: 20}); err == nil {
+	if _, err := reserveAirTactic(AirPlan{ID: "1", Time: "07:45", Weeks: "8", Celsius: 20}); err == nil {
 		t.Fatal("weekday 8")
+	}
+	for value, expected := range map[float64]int{18: 180, 23.5: 235, 32: 320, 32.5: 325} {
+		got, err := reserveAirTactic(AirPlan{ID: "1", Time: "07:45", Weeks: "1", Celsius: value})
+		if err != nil || got["airTemperature"] != expected {
+			t.Fatalf("%v: %v %v", value, got, err)
+		}
+	}
+	for _, value := range []float64{17.5, 23.2, 33} {
+		if _, err := reserveAirTactic(AirPlan{ID: "1", Time: "07:45", Weeks: "1", Celsius: value}); err == nil {
+			t.Fatalf("accepted %v", value)
+		}
+	}
+}
+
+func TestReserveAirWrapsOneTactic(t *testing.T) {
+	plan := AirPlan{ID: "3", Time: "17:55", Weeks: "1,2,3,4,5", Celsius: 25}
+	params, err := ReserveAir(plan)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, ok := params["bookingACTactics"].(string)
+	if !ok || len(params) != 1 {
+		t.Fatalf("%v", params)
+	}
+	var tactics []map[string]any
+	if err := json.Unmarshal([]byte(raw), &tactics); err != nil {
+		t.Fatal(err)
+	}
+	if len(tactics) != 1 || tactics[0]["strategyID"] != "3" || tactics[0]["airTemperature"] != float64(250) || tactics[0]["status"] != float64(0) {
+		t.Fatalf("%v", tactics)
 	}
 }

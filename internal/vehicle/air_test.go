@@ -17,12 +17,21 @@ func TestOpenAirSendsTenthsOfADegree(t *testing.T) {
 	if half["airTemperature"] != 235 || half["airWind"] != 8 || half["airRunTime"] != 30 || half["frontDefrostStatus"] != 1 || half["airPurifierOpenOrClose"] != 1 {
 		t.Fatalf("%v", half)
 	}
-	low, err := OpenAir(Air{Celsius: 17.5, Fan: 1, Minutes: 10})
-	if err != nil || low["airTemperature"] != 175 {
+	low, err := OpenAir(Air{Celsius: 18, Fan: 1, Minutes: 10})
+	if err != nil || low["airTemperature"] != 180 {
 		t.Fatalf("%v %v", low, err)
 	}
 	if _, err := OpenAir(Air{Celsius: 16, Fan: 1, Minutes: 10}); err == nil {
 		t.Fatal("accepted a temperature the head clamps away")
+	}
+	if _, err := OpenAir(Air{Celsius: 17.5, Fan: 1, Minutes: 10}); err == nil {
+		t.Fatal("accepted Lo")
+	}
+	for value, expected := range map[float64]int{32: 320, 32.5: 325} {
+		got, err := OpenAir(Air{Celsius: value, Fan: 1, Minutes: 10})
+		if err != nil || got["airTemperature"] != expected {
+			t.Fatalf("%v: %v %v", value, got, err)
+		}
 	}
 	if _, err := OpenAir(Air{Celsius: 23.2, Fan: 1, Minutes: 10}); err == nil {
 		t.Fatal("accepted a step the panel does not have")

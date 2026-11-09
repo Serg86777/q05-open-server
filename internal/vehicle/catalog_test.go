@@ -70,8 +70,8 @@ func TestLockAndTrunkUseTheFactoryCommand(t *testing.T) {
 		}
 	}
 	open, ok := Find("b216", "OpenWindow")
-	if !ok || open.Params["openWindDeg"] != 100 {
-		t.Fatalf("full open %+v", open)
+	if !ok || open.Params["openWindDeg"] != 11 {
+		t.Fatalf("open %+v", open)
 	}
 	slit, ok := Find("b216", "WindowSlit")
 	if !ok || slit.CarCode() != "WindowSlit" || len(slit.Params) != 0 {

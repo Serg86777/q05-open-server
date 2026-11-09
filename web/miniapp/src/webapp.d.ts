@@ -8,7 +8,9 @@ export {};
 declare global {
   interface MaxWebApp {
     readonly initData: string;
-    readonly platform: 'ios' | 'android' | 'desktop' | 'web';
+    readonly platform: string;
+    ready?(): void;
+    expand?(): void;
     readonly HapticFeedback?: {
       impactOccurred(style: 'soft' | 'light' | 'medium' | 'heavy' | 'rigid'): void;
       notificationOccurred?(type: 'error' | 'success' | 'warning'): void;
@@ -16,5 +18,6 @@ declare global {
   }
   interface Window {
     WebApp?: MaxWebApp;
+    Telegram?: { WebApp?: MaxWebApp };
   }
 }

@@ -33,7 +33,7 @@ import java.util.Base64;
 import org.json.JSONObject;
 
 public class MainActivity extends Activity {
-    static final String DEFAULT_HOST = "q05.example.com";
+    static final String DEFAULT_HOST = BuildConfig.HOST;
     static final String DEFAULT_MQTT_PORT = "9961";
     static final String BOARD = "192.168.100.1";
 
@@ -70,12 +70,12 @@ public class MainActivity extends Activity {
         note.setTextColor(Color.rgb(180, 190, 200));
         host = field(DEFAULT_HOST);
         mqttPort = field(DEFAULT_MQTT_PORT);
-        publicURL = field("https://q05.example.com");
+        publicURL = field("https://" + DEFAULT_HOST);
         mqttPort.setInputType(InputType.TYPE_CLASS_NUMBER);
         install = button("Подключить");
         code = button("Показать код");
         restore = button("Отключить");
-        apn = field("internet.mts.ru");
+        apn = field("internet");
         network = button("Включить мобильную сеть");
         networkBack = button("Вернуть заводскую сеть");
         adbOn = button("Включить ADB");
