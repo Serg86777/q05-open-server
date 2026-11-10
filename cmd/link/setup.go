@@ -242,8 +242,11 @@ func enableService(dir string) error {
 	if out, err := exec.Command("systemctl", "daemon-reload").CombinedOutput(); err != nil {
 		return fmt.Errorf("daemon-reload: %s", out)
 	}
-	if out, err := exec.Command("systemctl", "enable", "--now", unitName).CombinedOutput(); err != nil {
+	if out, err := exec.Command("systemctl", "enable", unitName).CombinedOutput(); err != nil {
 		return fmt.Errorf("enable: %s", out)
+	}
+	if out, err := exec.Command("systemctl", "restart", unitName).CombinedOutput(); err != nil {
+		return fmt.Errorf("restart: %s", out)
 	}
 	fmt.Println("service enabled")
 	return nil

@@ -1,12 +1,36 @@
 package token
 
 import (
+	"bytes"
 	"encoding/json"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strings"
 	"testing"
 )
+
+func TestLogsVehicleResponsesWithoutTokens(t *testing.T) {
+	var logs bytes.Buffer
+	previous := log.Writer()
+	log.SetOutput(&logs)
+	t.Cleanup(func() { log.SetOutput(previous) })
+	h := Handler("board.example", "9961")
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/getConnConf?vin=secret", nil))
+	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest(http.MethodPost, "/getAccessToken", nil))
+	got := logs.String()
+	for _, want := range []string{"/getConnConf", "q05/properties/report", "/getAccessToken", "[redacted]"} {
+		if !strings.Contains(got, want) {
+			t.Fatalf("log missing %q: %s", want, got)
+		}
+	}
+	for _, secret := range []string{"secret", "local-access-token", "local-mqtt-pass"} {
+		if strings.Contains(got, secret) {
+			t.Fatalf("log contains %q: %s", secret, got)
+		}
+	}
+}
 
 func TestTemplateUsesBrokerFromConfig(t *testing.T) {
 	req := httptest.NewRequest(http.MethodPost, "/getConnConf", nil)

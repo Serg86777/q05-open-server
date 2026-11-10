@@ -3,6 +3,7 @@ package token
 
 import (
 	"encoding/json"
+	"log"
 	"net/http"
 	"strings"
 )
@@ -36,10 +37,22 @@ func Handler(brokerURL, brokerPort string) http.Handler {
 		}
 		path := r.URL.Path
 		var body any = tmpl
-		if !strings.Contains(path, "ConnConf") && !strings.Contains(path, "templet") && !strings.Contains(path, "config") {
+		isToken := !strings.Contains(path, "ConnConf") && !strings.Contains(path, "templet") && !strings.Contains(path, "config")
+		if isToken {
 			body = map[string]any{"code": 0, "data": map[string]any{"access_token": "local-access-token", "service_status": "active", "authToken": "local-mqtt-pass", "msg": "ok"}}
 		}
 		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(body)
+		response, err := json.Marshal(body)
+		if err != nil {
+			log.Printf("vehicle http response method=%s path=%q status=500 error=%v", r.Method, r.URL.Path, err)
+			http.Error(w, "internal server error", http.StatusInternalServerError)
+			return
+		}
+		logged := response
+		if isToken {
+			logged = []byte(`{"code":0,"data":{"access_token":"[redacted]","service_status":"active","authToken":"[redacted]","msg":"ok"}}`)
+		}
+		log.Printf("vehicle http response method=%s path=%q status=200 body=%s", r.Method, r.URL.Path, logged)
+		_, _ = w.Write(append(response, '\n'))
 	})
 }
