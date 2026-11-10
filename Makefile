@@ -1,5 +1,6 @@
 GO ?= go
 NPM ?= npm
+PYTHON ?= python3
 GOOS ?= linux
 GOARCH ?= amd64
 CGO_ENABLED ?= 0
@@ -8,7 +9,7 @@ export Q05_HOST Q05_ISSUE_GATE
 
 ARCHIVE ?= q05-server-$(GOOS)-$(GOARCH).tar.gz
 
-.PHONY: frontend build link test docker archive clean check-build-config
+.PHONY: frontend build link apk test docker archive clean check-build-config
 .NOTPARALLEL: build
 
 frontend:
@@ -22,6 +23,9 @@ build: check-build-config frontend
 
 link:
 	$(MAKE) -C cmd/link build
+
+apk:
+	$(PYTHON) apk/build_apk.py
 
 test: frontend
 	$(GO) test ./...
