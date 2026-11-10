@@ -14,7 +14,10 @@ func TestRoleSessionsReplaceAndDropIndependently(t *testing.T) {
 			s := &Server{DBMode: db}
 			mk := func(role string) *Session {
 				a, b := net.Pipe()
-				t.Cleanup(func() { a.Close(); b.Close() })
+				t.Cleanup(func() {
+					a.Close()
+					b.Close()
+				})
 				return &Session{FP: "car", Role: role, Conn: a, Topics: map[string]byte{}, SessionKey: "123456789012345678901234"}
 			}
 			cmd, data := mk(ProtocolCommands), mk(ProtocolData)
@@ -56,7 +59,10 @@ func TestLabLoginAndEncryptionAreSessionScoped(t *testing.T) {
 	s := &Server{}
 	mk := func(role string) (*Session, net.Conn) {
 		a, b := net.Pipe()
-		t.Cleanup(func() { a.Close(); b.Close() })
+		t.Cleanup(func() {
+			a.Close()
+			b.Close()
+		})
 		return &Session{Role: role, Conn: a, Topics: map[string]byte{"login/down": 1}, Version: 5, NextID: 1}, b
 	}
 	cmd, cmdClient := mk(ProtocolCommands)
@@ -66,7 +72,10 @@ func TestLabLoginAndEncryptionAreSessionScoped(t *testing.T) {
 	login := func(sess *Session, client net.Conn) {
 		t.Helper()
 		done := make(chan struct{})
-		go func() { defer close(done); s.answerLogin(sess, "login/up", protocol.Message{Did: "car", R: "id"}) }()
+		go func() {
+			defer close(done)
+			s.answerLogin(sess, "login/up", protocol.Message{Did: "car", R: "id"})
+		}()
 		if typ, _, _, err := ReadPacket(bufio.NewReader(client)); err != nil || typ != Publish {
 			t.Fatalf("login: %d %v", typ, err)
 		}

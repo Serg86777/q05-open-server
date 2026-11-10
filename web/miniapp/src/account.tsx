@@ -1,8 +1,8 @@
-import { appFetch, webApp } from './platform';
 import { useEffect, useState, type PointerEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { Button, Typography } from '@maxhub/max-ui';
 import { overlayRoot } from './menu';
+import { appFetch, webApp } from './platform';
 
 export type AccountCar = { car_id: string; model: string; title?: string };
 

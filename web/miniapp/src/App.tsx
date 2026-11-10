@@ -1,4 +1,3 @@
-import { appFetch, webApp } from './platform';
 import { useCallback, useEffect, useRef, useState, type PointerEvent, type ReactNode, type TransitionEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { Button, CellList, CellSimple, Flex, Panel, Spinner, Typography } from '@maxhub/max-ui';
@@ -6,6 +5,7 @@ import { PlaceMap } from './map';
 import { Drawer, Journal, overlayRoot } from './menu';
 import { AccountSheet, LockGate, accountHeaders, deviceID } from './account';
 import { ScheduleSheet, SeatControls, sameSeats, seatLevels, type AirTask, type SeatLevels } from './climate';
+import { appFetch, webApp } from './platform';
 import './app.css';
 
 type Command = { code: string; label: string };
@@ -25,9 +25,38 @@ type Tyres = {
   rr?: number | null;
 };
 
-type Motor = { number: number; state: number; controller_c: number; rpm: number; torque_nm: number; motor_c: number; voltage_v: number; current_a: number };
-type BatteryExtremes = { max_voltage_subsystem: number; max_voltage_cell: number; max_voltage_v: number; min_voltage_subsystem: number; min_voltage_cell: number; min_voltage_v: number; max_temp_subsystem: number; max_temp_sensor: number; max_temp_c: number; min_temp_subsystem: number; min_temp_sensor: number; min_temp_c: number };
-type BatteryVoltage = { number: number; voltage_v: number; current_a: number; total_cells: number; first_cell: number; cells_v: number[] };
+type Motor = {
+  number: number;
+  state: number;
+  controller_c: number;
+  rpm: number;
+  torque_nm: number;
+  motor_c: number;
+  voltage_v: number;
+  current_a: number;
+};
+type BatteryExtremes = {
+  max_voltage_subsystem: number;
+  max_voltage_cell: number;
+  max_voltage_v: number;
+  min_voltage_subsystem: number;
+  min_voltage_cell: number;
+  min_voltage_v: number;
+  max_temp_subsystem: number;
+  max_temp_sensor: number;
+  max_temp_c: number;
+  min_temp_subsystem: number;
+  min_temp_sensor: number;
+  min_temp_c: number;
+};
+type BatteryVoltage = {
+  number: number;
+  voltage_v: number;
+  current_a: number;
+  total_cells: number;
+  first_cell: number;
+  cells_v: number[];
+};
 type BatteryTemperature = { number: number; sensors_c: number[] };
 
 type Car = {

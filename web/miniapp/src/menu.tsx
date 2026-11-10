@@ -1,8 +1,8 @@
-import { appFetch } from './platform';
 import { useEffect, useState, type PointerEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { Button, Typography } from '@maxhub/max-ui';
 import { PlaceMap } from './map';
+import { appFetch } from './platform';
 
 export type MenuCar = { car_id: string; model: string; title?: string; phase: string; updated_at?: string };
 
