@@ -120,7 +120,7 @@ func (s *Service) OnAttach(sess *mqtt.Session) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	if err := s.DB.MarkSeen(ctx, sess.FP); err != nil {
-		log.Printf("remember car: %v", err)
+		sess.Logf("remember car: %v", err)
 	}
 }
 
@@ -156,9 +156,9 @@ func (s *Service) OnPublish(sess *mqtt.Session, topic string, payload []byte) er
 		key := sess.SessionKey
 		sess.Mu.Unlock()
 		if key == "" {
-			log.Printf("encrypted publish before login on %s", topic)
+			sess.Logf("encrypted publish before login on %s", topic)
 		} else if got, err := protocol.Decrypt(enc, key, msg.R, msg.Z); err != nil {
-			log.Printf("decrypt %s: %v", topic, err)
+			sess.Logf("decrypt %s: %v", topic, err)
 		} else {
 			plain = got
 			decoded = true
@@ -169,17 +169,17 @@ func (s *Service) OnPublish(sess *mqtt.Session, topic string, payload []byte) er
 		plain, decoded = msg.Rs, true
 	}
 	if decoded {
-		log.Printf("telemetry mt=%s %s", msg.Mt, plain)
+		sess.Logf("telemetry topic=%q mt=%s %s", topic, msg.Mt, plain)
 		if msg.Mt == "events" && json.Valid(plain) && s.DB != nil {
 			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 			err := s.DB.SaveEventReceived(ctx, sess.FP, time.Now().UTC())
 			cancel()
 			if err != nil {
-				log.Printf("event receipt: %v", err)
+				sess.Logf("event receipt: %v", err)
 			}
 		}
 		if err := s.noteCommandReplies(sess, plain); err != nil {
-			log.Printf("save command reply: %v", err)
+			sess.Logf("save command reply: %v", err)
 			return err
 		}
 		sess.NoteReply(plain)
@@ -255,21 +255,21 @@ func (s *Service) noteModel(sess *mqtt.Session, model string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	if err := s.DB.SetModel(ctx, carID, model); err != nil {
-		log.Printf("model: %v", err)
+		sess.Logf("model: %v", err)
 		return
 	}
-	log.Printf("car model %s", model)
+	sess.Logf("car model %s", model)
 }
 
 func (s *Service) answerLogin(sess *mqtt.Session, topic string, msg protocol.Message) {
 	key, err := protocol.NewSessionKey()
 	if err != nil {
-		log.Printf("session key: %v", err)
+		sess.Logf("session key: %v", err)
 		return
 	}
 	body, err := protocol.LoginReply(msg.Did, msg.R, key)
 	if err != nil {
-		log.Printf("login reply: %v", err)
+		sess.Logf("login reply: %v", err)
 		return
 	}
 	sess.Mu.Lock()
@@ -277,7 +277,7 @@ func (s *Service) answerLogin(sess *mqtt.Session, topic string, msg protocol.Mes
 	sess.Mu.Unlock()
 	for _, dest := range mqtt.ReplyTopics(sess, topic) {
 		if err := s.MQTT.PublishTo(sess, dest, body); err != nil {
-			log.Printf("login reply %s: %v", dest, err)
+			sess.Logf("login reply %s: %v", dest, err)
 		}
 	}
 }
@@ -314,7 +314,7 @@ func (s *Service) noteReport(sess *mqtt.Session, plain []byte) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	if err := s.DB.SaveReport(ctx, sess.FP, next, time.Now().UTC()); err != nil {
-		log.Printf("report: %v", err)
+		sess.Logf("report: %v", err)
 	}
 	s.Observe(sess, plain)
 }
@@ -404,7 +404,7 @@ func (s *Service) command(ctx context.Context, user, carID, actionID string, req
 		case <-ctx.Done():
 			return nil, ErrSend
 		case <-deadline.C:
-			log.Printf("command send timeout tuid=%q car_id=%q command=%q wait=%s", user, carID, req.Code, sendBudget)
+			log.Printf("command send timeout user_id=%q car_id=%q command=%q wait=%s", user, carID, req.Code, sendBudget)
 			return nil, ErrSend
 		case <-tick.C:
 		}
@@ -448,12 +448,12 @@ func (s *Service) command(ctx context.Context, user, carID, actionID string, req
 	defer stop()
 	for _, topic := range topics {
 		if err := s.MQTT.PublishTo(sess, topic, body); err != nil {
-			log.Printf("command send failed tuid=%q did=%q request=%q topic=%q error=%v", user, did, reqID, topic, err)
+			sess.Logf("command send failed user_id=%q request=%q topic=%q error=%v", user, reqID, topic, err)
 			s.markUncertain(carID, command)
 			s.unknownSend(built.Sers[0].ServiceReqID)
 			return nil, ErrReplyTimeout
 		}
-		log.Printf("command sent tuid=%q did=%q request=%q topic=%q body=%s", user, did, reqID, topic, plain)
+		sess.Logf("command sent user_id=%q request=%q topic=%q body=%s", user, reqID, topic, plain)
 	}
 	// Keep the gate even if the HTTP client disconnects: the car still runs the command.
 	timer := time.NewTimer(replyBudget)
@@ -472,7 +472,7 @@ func (s *Service) command(ctx context.Context, user, carID, actionID string, req
 			s.unknownSend(built.Sers[0].ServiceReqID)
 			return nil, err
 		}
-		log.Printf("command reply tuid=%q did=%q request=%q command=%q success=%t code=%d msg=%q", user, did, reqID, reply.Command, reply.Success, reply.Code, reply.Msg)
+		sess.Logf("command reply user_id=%q request=%q command=%q success=%t code=%d msg=%q", user, reqID, reply.Command, reply.Success, reply.Code, reply.Msg)
 		if !reply.Success {
 			return nil, &CommandRejectedError{Code: reply.Code, Message: reply.Msg}
 		}
@@ -480,7 +480,7 @@ func (s *Service) command(ctx context.Context, user, carID, actionID string, req
 	case <-timer.C:
 		s.markUncertain(carID, command)
 		s.unknownSend(built.Sers[0].ServiceReqID)
-		log.Printf("command reply timeout tuid=%q did=%q request=%q command=%q wait=%s", user, did, reqID, built.Sers[0].CommandCode, replyBudget)
+		sess.Logf("command reply timeout user_id=%q request=%q command=%q wait=%s", user, reqID, built.Sers[0].CommandCode, replyBudget)
 		return nil, ErrReplyTimeout
 	}
 }
@@ -571,7 +571,7 @@ func (s *Service) AskReport(ctx context.Context, user, carID string) (bool, erro
 			s.clearAsk(carID)
 			return false, ErrSend
 		}
-		log.Printf("command sent tuid=%q did=%q request=%q topic=%q body=%s", user, did, reqID, topic, plain)
+		sess.Logf("command sent user_id=%q request=%q topic=%q body=%s", user, reqID, topic, plain)
 	}
 	return true, nil
 }

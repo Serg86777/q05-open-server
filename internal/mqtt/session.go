@@ -2,11 +2,21 @@ package mqtt
 
 import (
 	"encoding/json"
+	"fmt"
 	"log"
 	"net"
 	"sync"
 	"time"
 )
+
+// Logf adds the MQTT client ID (TUID when supplied by the vehicle), DID and
+// channel to session logs. DID is empty until the vehicle identifies itself.
+func (s *Session) Logf(format string, args ...any) {
+	s.Mu.Lock()
+	did, id, role := s.DID, s.ID, s.Role
+	s.Mu.Unlock()
+	log.Printf("did=%q mqtt_client_id=%q channel=%q %s", did, id, role, fmt.Sprintf(format, args...))
+}
 
 type Message struct {
 	At      time.Time `json:"at"`
@@ -25,6 +35,7 @@ type CommandReply struct {
 }
 
 type Session struct {
+	Role       string
 	ID         string
 	Version    byte
 	Conn       net.Conn
@@ -58,7 +69,7 @@ func (s *Session) Remember(topic string, payload []byte) {
 		s.Messages = s.Messages[len(s.Messages)-50:]
 	}
 	s.Mu.Unlock()
-	log.Printf("publish %s (%d bytes)", topic, len(payload))
+	s.Logf("publish %s (%d bytes)", topic, len(payload))
 }
 
 func (s *Session) NoteReply(plain []byte) {

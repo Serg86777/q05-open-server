@@ -8,7 +8,7 @@ export Q05_HOST Q05_ISSUE_GATE
 
 ARCHIVE ?= q05-server-$(GOOS)-$(GOARCH).tar.gz
 
-.PHONY: frontend build test docker archive clean check-build-config
+.PHONY: frontend build link test docker archive clean check-build-config
 .NOTPARALLEL: build
 
 frontend:
@@ -19,6 +19,9 @@ check-build-config:
 
 build: check-build-config frontend
 	GOOS=$(GOOS) GOARCH=$(GOARCH) CGO_ENABLED=$(CGO_ENABLED) $(GO) build -ldflags "-X q05/internal/config.BuildHost=$$Q05_HOST -X q05/internal/issue.Gate=$$Q05_ISSUE_GATE" -o q05-server.bin ./cmd/server
+
+link:
+	$(MAKE) -C cmd/link build
 
 test: frontend
 	$(GO) test ./...

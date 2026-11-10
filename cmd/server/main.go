@@ -83,6 +83,7 @@ func main() {
 		Certificates: []tls.Certificate{cert},
 		ClientAuth:   tls.RequestClientCert,
 		MinVersion:   tls.VersionTLS12,
+		NextProtos:   []string{mqtt.ProtocolCommands, mqtt.ProtocolData},
 	}
 	if clientCAs != nil {
 		tlsCfg.ClientCAs = clientCAs

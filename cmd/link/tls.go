@@ -106,9 +106,18 @@ func bridgeUpstream(job forward, cfg *tls.Config, local net.Conn) {
 		job.watch.begin(time.Now())
 		local = job.watch.meter(local)
 	}
-	remote, err := (&tls.Dialer{NetDialer: &net.Dialer{Timeout: 10 * time.Second}, Config: cfg}).Dial("tcp", job.dial)
+	clientCfg := cfg.Clone()
+	if job.protocol != "" {
+		clientCfg.NextProtos = []string{job.protocol}
+	}
+	remote, err := (&tls.Dialer{NetDialer: &net.Dialer{Timeout: 10 * time.Second}, Config: clientCfg}).Dial("tcp", job.dial)
 	if err != nil {
 		logLimited(job.name, "dial "+job.dial+": "+err.Error())
+		return
+	}
+	if job.protocol != "" && remote.(*tls.Conn).ConnectionState().NegotiatedProtocol != job.protocol {
+		logLimited(job.name, "server did not confirm MQTT channel")
+		remote.Close()
 		return
 	}
 	bridgePair(local, remote)

@@ -80,10 +80,11 @@ func main() {
 }
 
 type forward struct {
-	name   string
-	listen string
-	dial   string
-	watch  *linkWatch
+	name     string
+	listen   string
+	dial     string
+	watch    *linkWatch
+	protocol string
 }
 
 func run(dir string) error {
@@ -102,34 +103,23 @@ func run(dir string) error {
 	watch := newLinkWatch(restartCloudClient)
 	go watch.loop()
 	jobs := []forward{
-		{name: "mqtt", listen: "127.0.0.1:9961", dial: fmt.Sprintf("%s:%d", cfg.Host, cfg.MQTTPort), watch: watch},
+		{name: "mqtt", listen: "127.0.0.1:9961", dial: fmt.Sprintf("%s:%d", cfg.Host, cfg.MQTTPort), watch: watch, protocol: "q05-commands"},
+		{name: "mqtt-data", listen: "127.0.0.1:9962", dial: fmt.Sprintf("%s:%d", cfg.Host, cfg.MQTTPort), protocol: "q05-data"},
 	}
-	var wg sync.WaitGroup
 	errc := make(chan error, len(jobs)+1)
-	wg.Add(1)
 	go func() {
-		defer wg.Done()
 		errc <- serveToken("127.0.0.1:8000")
 	}()
 	for _, job := range jobs {
-		wg.Add(1)
 		go func(job forward) {
-			defer wg.Done()
-			if job.name == "mqtt" {
+			if job.protocol != "" {
 				errc <- serveMQTT(dir, job)
 				return
 			}
 			errc <- serve(job)
 		}(job)
 	}
-	wg.Wait()
-	close(errc)
-	for err := range errc {
-		if err != nil {
-			return err
-		}
-	}
-	return nil
+	return <-errc
 }
 
 func boardToken() http.Handler {
