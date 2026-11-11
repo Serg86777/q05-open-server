@@ -34,7 +34,7 @@ docker: build
 	docker build -t $(IMAGE) .
 
 archive: build
-	tar -czf $(ARCHIVE) q05-server.bin Dockerfile config/docker-compose.yml config/docker-compose.proxy.yml config/config.example.json config/config.vps.example.json certs/README.md scripts/gen-certs.sh
+	tar -czf $(ARCHIVE) q05-server.bin Dockerfile bigdatasettings config/docker-compose.yml config/docker-compose.proxy.yml config/config.example.json config/config.vps.example.json certs/README.md scripts/gen-certs.sh
 
 clean:
 	rm -f q05-server.bin

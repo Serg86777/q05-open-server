@@ -1,5 +1,5 @@
 // q05-link listens on the board's localhost. Port 8000 answers the factory
-// token calls itself. Port 9961 terminates TLS and opens a new one upstream.
+// token calls locally and forwards getCanSetting. Port 9961 terminates TLS and opens a new one upstream.
 // If that MQTT session stays quiet, the process stops wttspClient so the
 // board monitor starts it again. It does not talk to Redis, CAN, or other
 // car processes.
@@ -12,6 +12,8 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/http/httputil"
+	"net/url"
 	"os"
 	"sync"
 	"time"
@@ -20,7 +22,7 @@ import (
 )
 
 // The board resolver cannot look up a literal IP and uses 0.0.0.0, so MQTT
-// lands on the local forwarder. The token answer never leaves the car.
+// lands on the local forwarder. Token answers never leave the car.
 const (
 	boardBrokerURL  = "192.168.100.110"
 	boardBrokerPort = "9961"
@@ -108,7 +110,7 @@ func run(dir string) error {
 	}
 	errc := make(chan error, len(jobs)+1)
 	go func() {
-		errc <- serveToken("127.0.0.1:8000")
+		errc <- serveToken("127.0.0.1:8000", dir, cfg)
 	}()
 	for _, job := range jobs {
 		go func(job forward) {
@@ -122,11 +124,31 @@ func run(dir string) error {
 	return <-errc
 }
 
-func boardToken() http.Handler {
-	return token.Handler(boardBrokerURL, boardBrokerPort)
+func boardToken(dir string, cfg conf) (http.Handler, error) {
+	tlsCfg, err := upstreamTLS(dir)
+	if err != nil {
+		return nil, err
+	}
+	local := token.Handler(boardBrokerURL, boardBrokerPort)
+	target := &url.URL{Scheme: "https", Host: net.JoinHostPort(cfg.Host, fmt.Sprint(cfg.IssuePort))}
+	proxy := httputil.NewSingleHostReverseProxy(target)
+	proxy.Transport = &http.Transport{Proxy: nil, TLSClientConfig: tlsCfg, DialContext: (&net.Dialer{Timeout: 10 * time.Second}).DialContext, ResponseHeaderTimeout: 30 * time.Second}
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if token.IsCanSetting(r.URL.Path) {
+			r.URL.Path = "/v1/getCanSetting"
+			r.URL.RawPath = ""
+			proxy.ServeHTTP(w, r)
+			return
+		}
+		local.ServeHTTP(w, r)
+	}), nil
 }
 
-func serveToken(addr string) error {
+func serveToken(addr, dir string, cfg conf) error {
+	handler, err := boardToken(dir, cfg)
+	if err != nil {
+		return err
+	}
 	ln, err := listenRetry("token", addr)
 	if err != nil {
 		return err
@@ -134,7 +156,7 @@ func serveToken(addr string) error {
 	defer ln.Close()
 	log.Printf("token listening %s", addr)
 	srv := &http.Server{
-		Handler:           boardToken(),
+		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 	return srv.Serve(ln)

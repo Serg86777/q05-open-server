@@ -2,10 +2,14 @@ package main
 
 import (
 	"bufio"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/json"
+	"encoding/pem"
 	"io"
 	"net"
 	"net/http"
+	"net/http/httptest"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -35,7 +39,19 @@ func TestTokenStaysOnTheBoard(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	srv := &http.Server{Handler: boardToken()}
+	caServer := httptest.NewTLSServer(http.NotFoundHandler())
+	defer caServer.Close()
+	dir := t.TempDir()
+	ca, caKey := newCA(t)
+	writePair(t, dir, "car", ca, caKey, nil, x509.ExtKeyUsageClientAuth)
+	if err := os.WriteFile(filepath.Join(dir, "ca.crt"), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: caServer.Certificate().Raw}), 0644); err != nil {
+		t.Fatal(err)
+	}
+	handler, err := boardToken(dir, conf{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv := &http.Server{Handler: handler}
 	go func() { _ = srv.Serve(ln) }()
 	defer srv.Close()
 
@@ -88,6 +104,54 @@ func TestTokenStaysOnTheBoard(t *testing.T) {
 	}
 	if access.Data.Status != "active" || strings.Contains(string(tokenBody), "SECRET") {
 		t.Fatalf("%s", tokenBody)
+	}
+}
+
+func TestCanSettingProxy(t *testing.T) {
+	body := `{"tuid":"test","confTimestamp":"123","forceUpdate":true,"deviceTime":"now","sign":"sig"}`
+	dir := t.TempDir()
+	ca, caKey := newCA(t)
+	writePair(t, dir, "car", ca, caKey, nil, x509.ExtKeyUsageClientAuth)
+	writeCert(t, filepath.Join(dir, "ca.crt"), ca.Raw)
+	serverCert, serverKey := mintPair(t, ca, caKey, nil, x509.ExtKeyUsageServerAuth)
+	pool := x509.NewCertPool()
+	pool.AddCert(ca)
+	upstream := httptest.NewUnstartedServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.TLS == nil || len(r.TLS.VerifiedChains) == 0 {
+			t.Error("client certificate was not verified")
+		}
+		got, _ := io.ReadAll(r.Body)
+		if r.Method != http.MethodPost || r.URL.RequestURI() != "/v1/getCanSetting?x=1" || string(got) != body {
+			t.Errorf("request: %s %s %s", r.Method, r.URL.RequestURI(), got)
+		}
+		w.Header().Set("Content-Type", "application/xml")
+		w.WriteHeader(http.StatusCreated)
+		_, _ = w.Write([]byte("<config/>"))
+	}))
+	upstream.TLS = &tls.Config{Certificates: []tls.Certificate{mustPair(t, serverCert, serverKey)}, ClientAuth: tls.RequireAndVerifyClientCert, ClientCAs: pool}
+	upstream.StartTLS()
+	host, portString, err := net.SplitHostPort(upstream.Listener.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	port, err := strconv.Atoi(portString)
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, err := boardToken(dir, conf{Host: host, IssuePort: port})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/api/getCanSetting?x=1", strings.NewReader(body)))
+	if w.Code != http.StatusCreated || w.Body.String() != "<config/>" || w.Header().Get("Content-Type") != "application/xml" {
+		t.Fatalf("%d %s %v", w.Code, w.Body.String(), w.Header())
+	}
+	upstream.Close()
+	w = httptest.NewRecorder()
+	h.ServeHTTP(w, httptest.NewRequest(http.MethodPost, "/getCanSetting", strings.NewReader(body)))
+	if w.Code != http.StatusBadGateway {
+		t.Fatal(w.Code)
 	}
 }
 
