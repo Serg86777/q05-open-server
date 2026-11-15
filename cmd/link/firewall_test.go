@@ -38,8 +38,8 @@ esac
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(strings.Fields(string(b))) != 2 {
-		t.Fatalf("expected two rules: %q", b)
+	if len(strings.Fields(string(b))) != 1 {
+		t.Fatalf("expected one rule: %q", b)
 	}
 	if err := setFirewall(dir, "disable"); err != nil {
 		t.Fatal(err)
@@ -61,7 +61,7 @@ esac
 		t.Fatal(err)
 	}
 	b, err = os.ReadFile(state)
-	if err != nil || len(strings.Fields(string(b))) != 2 {
+	if err != nil || len(strings.Fields(string(b))) != 1 {
 		t.Fatalf("rules after restart: %q, %v", b, err)
 	}
 }

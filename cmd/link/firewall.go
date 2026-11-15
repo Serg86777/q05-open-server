@@ -9,7 +9,8 @@ import (
 	"strings"
 )
 
-var firewallSubnets = []string{"172.16.13.0/24", "172.16.11.0/24"}
+// []string{"172.16.13.0/24", "172.16.11.0/24"}
+var firewallSubnets = []string{"172.16.11.26/32"}
 
 func firewallDisabledPath(dir string) string { return filepath.Join(dir, "firewall.disabled") }
 
