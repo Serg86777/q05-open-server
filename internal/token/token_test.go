@@ -61,13 +61,26 @@ func TestTemplateUsesBrokerFromConfig(t *testing.T) {
 }
 
 func TestSeparateClustersAndRoutes(t *testing.T) {
-	data := template("host", "9961")["data"].(map[string]any)
+	data := template("host", "host", "9961")["data"].(map[string]any)
 	clusters := data["mqttConnectionInfos"].([]any)
 	if len(clusters) != 2 {
 		t.Fatal(clusters)
 	}
-	for i, want := range []struct{ port, role string }{{"9961", "commands"}, {"9962", "data"}} {
+	for i, want := range []struct {
+		port, role string
+		apnType    int
+	}{{"9961", "commands", 0}, {"9962", "data", 1}} {
 		c := clusters[i].(map[string]any)
+		if c["apnType"] != want.apnType {
+			t.Fatalf("%s apnType = %v, want %d", want.role, c["apnType"], want.apnType)
+		}
+		info := c["clusterInfos"].([]any)[0].(map[string]any)
+		if info["apnType"] != want.apnType {
+			t.Fatalf("%s clusterInfo apnType = %v, want %d", want.role, info["apnType"], want.apnType)
+		}
+		if info["timeOutInterval"] != 60 || info["heartTimeInterval"] != 60 {
+			t.Fatalf("%s intervals: %v", want.role, info)
+		}
 		if c["clusterInfos"].([]any)[0].(map[string]any)["brokerPort"] != want.port {
 			t.Fatal(c)
 		}

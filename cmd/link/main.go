@@ -21,21 +21,24 @@ import (
 	"q05/internal/token"
 )
 
-// The board resolver cannot look up a literal IP and uses 0.0.0.0, so MQTT
-// lands on the local forwarder. Token answers never leave the car.
+// Local broker endpoints are returned in the connection template.
 const (
-	boardBrokerURL  = "192.168.100.110"
+	boardBrokerURL  = "127.0.0.1"
+	boardDataURL    = "127.0.0.2"
 	boardBrokerPort = "9961"
 )
 
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Fprintln(os.Stderr, "usage: q05-link run | install | restore | fingerprint | net")
+		fmt.Fprintln(os.Stderr, "usage: q05-link run | install | restore | fingerprint | net | firewall")
 		os.Exit(2)
 	}
 	switch os.Args[1] {
 	case "run":
-		if err := run(defaultDir); err != nil {
+		fs := flag.NewFlagSet("run", flag.ExitOnError)
+		data := fs.Bool("data", false, "enable the q05-data channel")
+		_ = fs.Parse(os.Args[2:])
+		if err := run(defaultDir, *data); err != nil {
 			log.Fatal(err)
 		}
 	case "install":
@@ -59,6 +62,27 @@ func main() {
 			log.Fatal(err)
 		}
 		fmt.Println(fp)
+	case "firewall":
+		fs := flag.NewFlagSet("firewall", flag.ExitOnError)
+		enable := fs.Bool("enable", false, "enable automatic rules and apply them")
+		disable := fs.Bool("disable", false, "disable automatic rules and remove them")
+		remove := fs.Bool("remove", false, "remove rules until next startup")
+		_ = fs.Parse(os.Args[2:])
+		action := ""
+		for name, selected := range map[string]bool{"enable": *enable, "disable": *disable, "remove": *remove} {
+			if selected {
+				if action != "" {
+					log.Fatal("select one firewall option")
+				}
+				action = name
+			}
+		}
+		if fs.NArg() != 0 {
+			log.Fatal("unexpected firewall arguments")
+		}
+		if err := setFirewall(defaultDir, action); err != nil {
+			log.Fatal(err)
+		}
 	case "net":
 		fs := flag.NewFlagSet("net", flag.ExitOnError)
 		apn := fs.String("apn", "", "APN name for both data profiles")
@@ -87,9 +111,13 @@ type forward struct {
 	dial     string
 	watch    *linkWatch
 	protocol string
+	plain    bool
 }
 
-func run(dir string) error {
+func run(dir string, dataEnabled bool) error {
+	if err := startupFirewall(dir); err != nil {
+		log.Printf("firewall: %v", err)
+	}
 	cfg, err := readConf(dir)
 	if err != nil {
 		return err
@@ -106,11 +134,13 @@ func run(dir string) error {
 	go watch.loop()
 	jobs := []forward{
 		{name: "mqtt", listen: "127.0.0.1:9961", dial: fmt.Sprintf("%s:%d", cfg.Host, cfg.MQTTPort), watch: watch, protocol: "q05-commands"},
-		{name: "mqtt-data", listen: "127.0.0.1:9962", dial: fmt.Sprintf("%s:%d", cfg.Host, cfg.MQTTPort), protocol: "q05-data"},
+	}
+	if dataEnabled {
+		jobs = append(jobs, forward{name: "mqtt-data", listen: "127.0.0.2:9962", dial: fmt.Sprintf("%s:%d", cfg.Host, cfg.MQTTPort), protocol: "q05-data", plain: true})
 	}
 	errc := make(chan error, len(jobs)+1)
 	go func() {
-		errc <- serveToken("127.0.0.1:8000", dir, cfg)
+		errc <- serveToken("127.0.0.1:8000", dir, cfg, dataEnabled)
 	}()
 	for _, job := range jobs {
 		go func(job forward) {
@@ -124,12 +154,16 @@ func run(dir string) error {
 	return <-errc
 }
 
-func boardToken(dir string, cfg conf) (http.Handler, error) {
+func boardToken(dir string, cfg conf, dataEnabled bool) (http.Handler, error) {
 	tlsCfg, err := upstreamTLS(dir)
 	if err != nil {
 		return nil, err
 	}
-	local := token.Handler(boardBrokerURL, boardBrokerPort)
+	dataHost := ""
+	if dataEnabled {
+		dataHost = boardDataURL
+	}
+	local := token.HandlerWithDataHost(boardBrokerURL, dataHost, boardBrokerPort)
 	target := &url.URL{Scheme: "https", Host: net.JoinHostPort(cfg.Host, fmt.Sprint(cfg.IssuePort))}
 	proxy := httputil.NewSingleHostReverseProxy(target)
 	proxy.Transport = &http.Transport{Proxy: nil, TLSClientConfig: tlsCfg, DialContext: (&net.Dialer{Timeout: 10 * time.Second}).DialContext, ResponseHeaderTimeout: 30 * time.Second}
@@ -144,8 +178,8 @@ func boardToken(dir string, cfg conf) (http.Handler, error) {
 	}), nil
 }
 
-func serveToken(addr, dir string, cfg conf) error {
-	handler, err := boardToken(dir, cfg)
+func serveToken(addr, dir string, cfg conf, dataEnabled bool) error {
+	handler, err := boardToken(dir, cfg, dataEnabled)
 	if err != nil {
 		return err
 	}

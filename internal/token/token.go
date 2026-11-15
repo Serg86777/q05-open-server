@@ -12,10 +12,10 @@ func topic(kind string, pubs, subs []string) map[string]any {
 	return map[string]any{"msgType": kind, "pubTopics": pubs, "subTopics": subs}
 }
 
-func template(host, port string) map[string]any {
-	cluster := func(name, brokerPort string, groups []any) map[string]any {
-		return map[string]any{"clusterName": name, "apnType": 0,
-			"clusterInfos": []any{map[string]any{"authType": 1, "brokerUrl": host, "brokerPort": brokerPort, "qos": 1, "timeOutInterval": 120, "heartTimeInterval": 240}},
+func template(host, dataHost, port string) map[string]any {
+	cluster := func(name, brokerHost, brokerPort string, apnType int, groups []any) map[string]any {
+		return map[string]any{"clusterName": name, "apnType": apnType,
+			"clusterInfos": []any{map[string]any{"apnType": apnType, "authType": 1, "brokerUrl": brokerHost, "brokerPort": brokerPort, "qos": 1, "timeOutInterval": 60, "heartTimeInterval": 60}},
 			"topicInfos":   groups}
 	}
 	login := topic("loginout", []string{"login/up"}, []string{"login/down"})
@@ -25,12 +25,20 @@ func template(host, port string) map[string]any {
 		topic("msg", []string{"msg/up"}, []string{"msg/down"}),
 		topic("strategy", []string{"q05/strategy/report"}, []string{"strategy/down"})}
 	data := []any{login, topic("data", []string{"data/up"}, []string{"data/down"})}
-	return map[string]any{"code": 0, "data": map[string]any{"mqttConnectionInfos": []any{cluster("commands", port, commands), cluster("data", "9962", data)}}}
+	clusters := []any{cluster("commands", host, port, 0, commands)}
+	if dataHost != "" {
+		clusters = append(clusters, cluster("data", dataHost, "9962", 1, data))
+	}
+	return map[string]any{"code": 0, "data": map[string]any{"mqttConnectionInfos": clusters}}
 }
 
 // Handler serves the token calls locally, without logging vehicle identity.
 func Handler(brokerURL, brokerPort string) http.Handler {
-	tmpl := template(brokerURL, brokerPort)
+	return HandlerWithDataHost(brokerURL, "", brokerPort)
+}
+
+func HandlerWithDataHost(brokerURL, dataURL, brokerPort string) http.Handler {
+	tmpl := template(brokerURL, dataURL, brokerPort)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Body != nil {
 			r.Body.Close()

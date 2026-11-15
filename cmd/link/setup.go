@@ -13,7 +13,7 @@ const unitName = "q05-link.service"
 
 const unitText = `[Unit]
 Description=Q05 localhost forward
-After=network-online.target
+After=network-online.target wttbox.service
 
 [Service]
 Type=simple

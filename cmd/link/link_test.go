@@ -47,7 +47,7 @@ func TestTokenStaysOnTheBoard(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "ca.crt"), pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: caServer.Certificate().Raw}), 0644); err != nil {
 		t.Fatal(err)
 	}
-	handler, err := boardToken(dir, conf{})
+	handler, err := boardToken(dir, conf{}, true)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -80,9 +80,26 @@ func TestTokenStaysOnTheBoard(t *testing.T) {
 	if err := json.Unmarshal(body, &parsed); err != nil {
 		t.Fatal(err)
 	}
+	if len(parsed.Data.Infos) != 2 || len(parsed.Data.Infos[0].Cluster) != 1 || len(parsed.Data.Infos[1].Cluster) != 1 {
+		t.Fatalf("clusters: %+v", parsed.Data.Infos)
+	}
 	got := parsed.Data.Infos[0].Cluster[0]
 	if got.URL != boardBrokerURL || got.Port != boardBrokerPort {
 		t.Fatalf("%+v", got)
+	}
+	data := parsed.Data.Infos[1].Cluster[0]
+	if data.URL != "127.0.0.2" || data.Port != "9962" {
+		t.Fatalf("data cluster: %+v", data)
+	}
+	disabled, err := boardToken(dir, conf{}, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	disabled.ServeHTTP(rec, httptest.NewRequest(http.MethodPost, "/getConnConf", nil))
+	parsed.Data.Infos = nil
+	if err := json.Unmarshal(rec.Body.Bytes(), &parsed); err != nil || len(parsed.Data.Infos) != 1 {
+		t.Fatalf("disabled data clusters: %+v, error: %v", parsed.Data.Infos, err)
 	}
 
 	tokenResp, err := http.Post("http://"+ln.Addr().String()+"/getAccessToken", "application/json", strings.NewReader(`{"b":{"vin":"SECRET"}}`))
@@ -138,7 +155,7 @@ func TestCanSettingProxy(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h, err := boardToken(dir, conf{Host: host, IssuePort: port})
+	h, err := boardToken(dir, conf{Host: host, IssuePort: port}, false)
 	if err != nil {
 		t.Fatal(err)
 	}
