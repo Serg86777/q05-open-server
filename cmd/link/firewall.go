@@ -25,7 +25,9 @@ func firewallRule(action, subnet string) (bool, error) {
 		return true, nil
 	}
 	var exit *exec.ExitError
-	if action == "-C" && errors.As(err, &exit) && exit.ExitCode() == 1 && strings.TrimSpace(string(out)) == "" {
+	diagnostic := strings.TrimSpace(string(out))
+	if action == "-C" && errors.As(err, &exit) && exit.ExitCode() == 1 &&
+		(diagnostic == "" || diagnostic == "iptables: Bad rule (does a matching rule exist in that chain?).") {
 		return false, nil
 	}
 	return false, fmt.Errorf("iptables %s %s: %w: %s", action, subnet, err, strings.TrimSpace(string(out)))

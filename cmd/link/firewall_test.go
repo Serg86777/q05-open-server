@@ -14,7 +14,7 @@ func TestFirewallLifecycle(t *testing.T) {
 set -eu
 state="$FIREWALL_TEST_STATE"
 case "$1" in
--C) grep -Fxq "$4" "$state" ;;
+-C) if ! grep -Fxq "$4" "$state"; then echo "iptables: Bad rule (does a matching rule exist in that chain?)." >&2; exit 1; fi ;;
 -I) echo "$5" >> "$state" ;;
 -D) grep -Fxv "$4" "$state" > "$state.tmp" || true; mv "$state.tmp" "$state" ;;
 esac
@@ -63,5 +63,17 @@ esac
 	b, err = os.ReadFile(state)
 	if err != nil || len(strings.Fields(string(b))) != 1 {
 		t.Fatalf("rules after restart: %q, %v", b, err)
+	}
+}
+
+func TestFirewallCheckReportsOtherErrors(t *testing.T) {
+	dir := t.TempDir()
+	script := "#!/bin/sh\necho 'iptables: Permission denied' >&2\nexit 1\n"
+	if err := os.WriteFile(filepath.Join(dir, "iptables"), []byte(script), 0755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+	if _, err := firewallRule("-C", firewallSubnets[0]); err == nil || !strings.Contains(err.Error(), "Permission denied") {
+		t.Fatalf("expected permission error, got %v", err)
 	}
 }
