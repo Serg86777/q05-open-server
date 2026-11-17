@@ -2,6 +2,7 @@ import { useEffect, useState, type PointerEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { Button, Typography } from '@maxhub/max-ui';
 import { overlayRoot } from './menu';
+import { appFetch, webApp } from './platform';
 
 export type AccountCar = { car_id: string; model: string; title?: string };
 
@@ -47,7 +48,7 @@ export function accountHeaders(): HeadersInit {
 }
 
 export function buzz(kind: 'key' | 'ok' | 'bad') {
-  const haptic = window.WebApp?.HapticFeedback;
+  const haptic = webApp?.HapticFeedback;
   try {
     if (kind === 'ok') haptic?.notificationOccurred?.('success');
     else if (kind === 'bad') haptic?.notificationOccurred?.('error');
@@ -174,7 +175,7 @@ export function AccountSheet({
       onChanged({ pinOn: true });
       return;
     }
-    const res = await fetch('/app/api/account/pin', {
+    const res = await appFetch('/app/api/account/pin', {
       method: 'POST',
       credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json', ...accountHeaders() },
@@ -206,7 +207,7 @@ export function AccountSheet({
       onChanged({ pinOn: body.enabled, skip: body.skip });
       return;
     }
-    const res = await fetch('/app/api/account/settings', {
+    const res = await appFetch('/app/api/account/settings', {
       method: 'POST',
       credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json', ...accountHeaders() },
@@ -225,7 +226,7 @@ export function AccountSheet({
       return;
     }
     if (!preview) {
-      const res = await fetch('/app/api/account/rename', {
+      const res = await appFetch('/app/api/account/rename', {
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json', ...accountHeaders() },
@@ -243,7 +244,7 @@ export function AccountSheet({
   async function remove() {
     if (!current) return;
     if (!preview) {
-      const res = await fetch('/app/api/account/release', {
+      const res = await appFetch('/app/api/account/release', {
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json', ...accountHeaders() },

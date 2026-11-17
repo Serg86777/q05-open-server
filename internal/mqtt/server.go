@@ -22,11 +22,13 @@ import (
 )
 
 const (
-	HandshakeWait = 15 * time.Second
-	FirstWait     = 20 * time.Second
+	ProtocolCommands = "q05-commands"
+	ProtocolData     = "q05-data"
+	HandshakeWait    = 15 * time.Second
+	FirstWait        = 20 * time.Second
 	// The car keepalive is 360s and the sleep ping is 240s. This stays open
 	// past both. Any packet, including PINGREQ, starts the window again.
-	IdleWait = 10 * time.Minute
+	IdleWait  = 10 * time.Minute
 	LinkGrace = 30 * time.Second
 )
 
@@ -45,16 +47,16 @@ type Server struct {
 	DBMode            bool
 	Hooks             Hooks
 
-	mu         sync.Mutex
-	car        *Session
-	byFP       map[string]*Session
-	did        string
-	sessionKey string
-	messages   []Message
-	lastReply  *CommandReply
-	left       map[string]time.Time
-	known      map[string]bool
-	printed    map[string]bool
+	mu        sync.Mutex
+	car       *Session
+	dataCar   *Session
+	byFP      map[string]*Session
+	dataByFP  map[string]*Session
+	messages  []Message
+	lastReply *CommandReply
+	left      map[string]time.Time
+	known     map[string]bool
+	printed   map[string]bool
 }
 
 func (s *Server) allows(fp string) bool {
@@ -86,6 +88,7 @@ func (s *Server) Serve(ln net.Listener) {
 func (s *Server) handle(conn net.Conn) {
 	defer conn.Close()
 	fp := ""
+	role := ProtocolCommands
 	if tlsConn, ok := conn.(*tls.Conn); ok {
 		_ = conn.SetDeadline(time.Now().Add(HandshakeWait))
 		if err := tlsConn.Handshake(); err != nil {
@@ -93,6 +96,9 @@ func (s *Server) handle(conn net.Conn) {
 			return
 		}
 		_ = conn.SetDeadline(time.Time{})
+		if tlsConn.ConnectionState().NegotiatedProtocol == ProtocolData {
+			role = ProtocolData
+		}
 		got, err := peerFingerprint(tlsConn)
 		if err != nil {
 			got = ""
@@ -113,21 +119,21 @@ func (s *Server) handle(conn net.Conn) {
 		return
 	}
 	br := bufio.NewReader(conn)
-	sess := &Session{Conn: conn, Topics: map[string]byte{}, NextID: 1, FP: fp}
+	sess := &Session{Conn: conn, Topics: map[string]byte{}, NextID: 1, FP: fp, Role: role}
 	wait := FirstWait
 	for {
 		_ = conn.SetReadDeadline(time.Now().Add(wait))
 		typ, flags, body, err := ReadPacket(br)
 		if err != nil {
 			if !errors.Is(err, io.EOF) {
-				log.Printf("read: %v", err)
+				sess.Logf("read: %v", err)
 			}
 			s.drop(sess)
 			return
 		}
 		if err := s.dispatch(sess, typ, flags, body); err != nil {
 			if !errors.Is(err, ErrNotConfirmed) {
-				log.Printf("packet %d: %v", typ, err)
+				sess.Logf("packet %d: %v", typ, err)
 			}
 			s.drop(sess)
 			return
@@ -174,7 +180,7 @@ func (s *Server) dispatch(sess *Session, typ byte, flags byte, body []byte) erro
 		sess.ID = id
 		sess.Version = version
 		s.attach(sess)
-		log.Printf("connect mqtt %d", version)
+		sess.Logf("connect mqtt %d", version)
 		ack := []byte{0x00, 0x00}
 		if version >= 5 {
 			ack = append(ack, 0x00)
@@ -212,9 +218,11 @@ func (s *Server) dispatch(sess *Session, typ byte, flags byte, body []byte) erro
 		for i, topic := range topics {
 			sess.Topics[topic] = 1
 			codes[i] = 1
-			log.Printf("subscribe %s", topic)
 		}
 		sess.Mu.Unlock()
+		for _, topic := range topics {
+			sess.Logf("subscribe %s", topic)
+		}
 		ack := []byte{byte(id >> 8), byte(id)}
 		if sess.Version >= 5 {
 			ack = append(ack, 0x00)
@@ -230,7 +238,7 @@ func (s *Server) dispatch(sess *Session, typ byte, flags byte, body []byte) erro
 		s.drop(sess)
 		return io.EOF
 	default:
-		log.Printf("ignore mqtt type %d", typ)
+		sess.Logf("ignore mqtt type %d", typ)
 		return nil
 	}
 }
@@ -255,11 +263,20 @@ func (s *Server) attach(sess *Session) {
 		if s.byFP == nil {
 			s.byFP = map[string]*Session{}
 		}
-		if old := s.byFP[sess.FP]; old != nil && old != sess {
+		sessions := s.byFP
+		if sess.Role == ProtocolData {
+			if s.dataByFP == nil {
+				s.dataByFP = map[string]*Session{}
+			}
+			sessions = s.dataByFP
+		}
+		if old := sessions[sess.FP]; old != nil && old != sess && old.Conn != nil {
 			_ = old.Conn.Close()
 		}
-		s.byFP[sess.FP] = sess
-		delete(s.left, sess.FP)
+		sessions[sess.FP] = sess
+		if sess.Role != ProtocolData {
+			delete(s.left, sess.FP)
+		}
 		if s.known == nil {
 			s.known = map[string]bool{}
 		}
@@ -268,40 +285,53 @@ func (s *Server) attach(sess *Session) {
 		if s.Hooks.OnAttach != nil {
 			s.Hooks.OnAttach(sess)
 		}
-		log.Printf("car connected")
+		sess.Logf("car connected")
 		return
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.car != nil && s.car != sess {
-		_ = s.car.Conn.Close()
+	slot := &s.car
+	if sess.Role == ProtocolData {
+		slot = &s.dataCar
 	}
-	s.car = sess
-	log.Printf("car connected")
+	if *slot != nil && *slot != sess && (*slot).Conn != nil {
+		_ = (*slot).Conn.Close()
+	}
+	*slot = sess
+	sess.Logf("car connected")
 }
 
 func (s *Server) drop(sess *Session) {
 	s.mu.Lock()
 	if s.DBMode {
-		if s.byFP[sess.FP] == sess {
-			delete(s.byFP, sess.FP)
-			if s.left == nil {
-				s.left = map[string]time.Time{}
+		sessions := s.byFP
+		if sess.Role == ProtocolData {
+			sessions = s.dataByFP
+		}
+		if sessions[sess.FP] == sess {
+			delete(sessions, sess.FP)
+			if sess.Role != ProtocolData {
+				if s.left == nil {
+					s.left = map[string]time.Time{}
+				}
+				s.left[sess.FP] = time.Now()
 			}
-			s.left[sess.FP] = time.Now()
 			s.mu.Unlock()
 			if s.Hooks.OnDrop != nil {
 				s.Hooks.OnDrop(sess)
 			}
-			log.Printf("car disconnected")
+			sess.Logf("car disconnected")
 			return
 		}
 		s.mu.Unlock()
 		return
 	}
+	if s.dataCar == sess {
+		s.dataCar = nil
+	}
 	if s.car == sess {
 		s.car = nil
-		log.Printf("car disconnected")
+		sess.Logf("car disconnected")
 	}
 	s.mu.Unlock()
 }
@@ -319,62 +349,62 @@ func (s *Server) onPublish(sess *Session, topic string, payload []byte) error {
 func (s *Server) labPublish(sess *Session, topic string, payload []byte) error {
 	var msg protocol.Message
 	if json.Unmarshal(payload, &msg) != nil {
-		s.remember(sess.ID, topic, payload)
+		s.remember(sess, topic, payload)
 		return nil
 	}
 	if msg.Did != "" {
-		s.mu.Lock()
-		s.did = msg.Did
-		s.mu.Unlock()
+		sess.Mu.Lock()
+		sess.DID = msg.Did
+		sess.Mu.Unlock()
 	}
 	if msg.Login() {
 		s.answerLogin(sess, topic, msg)
-		s.remember(sess.ID, topic, RedactLogin(payload))
+		s.remember(sess, topic, RedactLogin(payload))
 		return nil
 	}
 	plain := payload
 	if enc, ok := msg.Cipher(); ok {
-		s.mu.Lock()
-		key := s.sessionKey
-		s.mu.Unlock()
+		sess.Mu.Lock()
+		key := sess.SessionKey
+		sess.Mu.Unlock()
 		if key == "" {
-			log.Printf("encrypted publish before login on %s", topic)
+			sess.Logf("encrypted publish before login on %s", topic)
 		} else if got, err := protocol.Decrypt(enc, key, msg.R, msg.Z); err != nil {
-			log.Printf("decrypt %s: %v", topic, err)
+			sess.Logf("decrypt %s: %v", topic, err)
 		} else {
 			plain = got
-			log.Printf("telemetry mt=%s %s", msg.Mt, plain)
+			sess.Logf("telemetry topic=%q mt=%s %s", topic, msg.Mt, plain)
 			s.noteReply(plain)
 		}
 	}
-	s.remember(sess.ID, topic, plain)
+	s.remember(sess, topic, plain)
 	return nil
 }
 
 func (s *Server) answerLogin(sess *Session, topic string, msg protocol.Message) {
 	key, err := protocol.NewSessionKey()
 	if err != nil {
-		log.Printf("session key: %v", err)
+		sess.Logf("session key: %v", err)
 		return
 	}
 	body, err := protocol.LoginReply(msg.Did, msg.R, key)
 	if err != nil {
-		log.Printf("login reply: %v", err)
+		sess.Logf("login reply: %v", err)
 		return
 	}
-	s.mu.Lock()
-	s.sessionKey = key
+	sess.Mu.Lock()
+	sess.SessionKey = key
 	if msg.Did != "" {
-		s.did = msg.Did
+		sess.DID = msg.Did
 	}
-	s.mu.Unlock()
+	sess.Mu.Unlock()
 	topics := ReplyTopics(sess, topic)
 	for _, dest := range topics {
-		if err := s.PublishLab(dest, body); err != nil {
-			log.Printf("login reply %s: %v", dest, err)
+		if err := s.PublishTo(sess, dest, body); err != nil {
+			sess.Logf("login reply %s: %v", dest, err)
 		}
 	}
-	log.Printf("login ok replies=%d", len(topics))
+	sess.Logf("login ok replies=%d", len(topics))
 }
 
 func ReplyTopics(sess *Session, inboundTopic string) []string {
@@ -399,15 +429,15 @@ func isLoginTopic(topic string) bool {
 	return strings.Contains(strings.ToLower(topic), "login")
 }
 
-func (s *Server) remember(from, topic string, payload []byte) {
+func (s *Server) remember(sess *Session, topic string, payload []byte) {
 	text := string(payload)
 	s.mu.Lock()
-	s.messages = append(s.messages, Message{At: time.Now().UTC(), Topic: topic, Payload: text, From: from})
+	s.messages = append(s.messages, Message{At: time.Now().UTC(), Topic: topic, Payload: text, From: sess.ID})
 	if len(s.messages) > 50 {
 		s.messages = s.messages[len(s.messages)-50:]
 	}
 	s.mu.Unlock()
-	log.Printf("publish %s (%d bytes)", topic, len(payload))
+	sess.Logf("publish %s (%d bytes)", topic, len(payload))
 }
 
 func (s *Server) noteReply(plain []byte) {
@@ -445,9 +475,14 @@ func (s *Server) PublishLab(topic string, payload []byte) error {
 
 func (s *Server) SendCommand(req vehicle.Request) (map[string]any, error) {
 	s.mu.Lock()
-	did := s.did
-	key := s.sessionKey
+	sess := s.car
 	s.mu.Unlock()
+	if sess == nil {
+		return nil, errors.New("car is not connected")
+	}
+	sess.Mu.Lock()
+	did, key := sess.DID, sess.SessionKey
+	sess.Mu.Unlock()
 	plain, err := vehicle.Build(did, req)
 	if err != nil {
 		return nil, err
@@ -466,14 +501,15 @@ func (s *Server) SendCommand(req vehicle.Request) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	topics, err := s.CommandTopics(nil, vehicle.ReadOnly(req.Code))
+	topics, err := s.CommandTopics(sess, vehicle.ReadOnly(req.Code))
 	if err != nil {
 		return nil, err
 	}
 	for _, topic := range topics {
-		if err := s.PublishLab(topic, body); err != nil {
+		if err := s.PublishTo(sess, topic, body); err != nil {
 			return nil, err
 		}
+		sess.Logf("command sent request=%q topic=%q body=%s", reqID, topic, plain)
 	}
 	return map[string]any{"topics": topics, "request": reqID}, nil
 }
@@ -544,10 +580,14 @@ func (s *Server) Status() map[string]any {
 	defer s.mu.Unlock()
 	connected := s.car != nil
 	id := ""
+	did := ""
+	loggedIn := false
 	topics := []string{}
 	if s.car != nil {
 		id = s.car.ID
 		s.car.Mu.Lock()
+		loggedIn = s.car.SessionKey != ""
+		did = s.car.DID
 		for topic := range s.car.Topics {
 			topics = append(topics, topic)
 		}
@@ -555,9 +595,9 @@ func (s *Server) Status() map[string]any {
 	}
 	return map[string]any{
 		"connected": connected,
-		"logged_in": s.sessionKey != "",
+		"logged_in": loggedIn,
 		"client_id": id,
-		"did":       s.did,
+		"did":       did,
 		"topics":    topics,
 		"recent":    append([]Message(nil), s.messages...),
 	}
@@ -586,8 +626,14 @@ func (s *Server) SessionByFP(fp string) *Session {
 
 func (s *Server) Online(fp string) bool {
 	s.mu.Lock()
-	defer s.mu.Unlock()
-	return s.byFP[fp] != nil
+	sess := s.byFP[fp]
+	s.mu.Unlock()
+	if sess == nil {
+		return false
+	}
+	sess.Mu.Lock()
+	defer sess.Mu.Unlock()
+	return sess.SessionKey != ""
 }
 
 // Linked is a live socket, or one that closed less than LinkGrace ago.

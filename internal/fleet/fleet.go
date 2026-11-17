@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"strings"
 	"sync"
@@ -16,16 +17,50 @@ import (
 )
 
 var (
-	ErrOffline  = errors.New("машина не на связи")
-	ErrSend     = errors.New("не удалось отправить команду на авто")
-	ErrNotOwner = errors.New("машина не привязана к этому человеку")
-	ErrNoModel  = errors.New("модель машины не известна")
-	ErrNoCommand = errors.New("этой команды у модели нет")
+	ErrOffline         = errors.New("машина не на связи")
+	ErrSend            = errors.New("не удалось отправить команду на авто")
+	ErrReplyTimeout    = errors.New("машина не ответила на команду; результат неизвестен")
+	ErrCommandRejected = errors.New("cmdRejected")
+	ErrNotOwner        = errors.New("машина не привязана к этому человеку")
+	ErrNoModel         = errors.New("модель машины не известна")
+	ErrNoCommand       = errors.New("этой команды у модели нет")
+	ErrClimateOff      = errors.New("включите климат для управления сиденьями")
 )
+
+type CommandRejectedError struct {
+	Code    int
+	Message string
+}
+
+func (e *CommandRejectedError) Error() string {
+	message := ""
+	switch e.Code {
+	case 1000:
+		message = "Неизвестная ошибка"
+	case 1015:
+		message = "Уже находится в этом состоянии"
+	case 1024:
+		message = "Тайм-аут ответа контроллера"
+	case 1032:
+		message = "Режим питания не OFF"
+	case 1036:
+		message = "Автомобиль не в режиме удалённого запуска"
+	}
+	if message != "" {
+		return fmt.Sprintf("cmdRejected (%d): %s", e.Code, message)
+	}
+	if e.Code != 0 {
+		return fmt.Sprintf("cmdRejected (%d)", e.Code)
+	}
+	return ErrCommandRejected.Error()
+}
+
+func (e *CommandRejectedError) Unwrap() error { return ErrCommandRejected }
 
 const (
 	reportFresh  = 30 * time.Second
 	sendBudget   = 30 * time.Second
+	replyBudget  = 30 * time.Second
 	reportAskGap = time.Second
 )
 
@@ -44,9 +79,12 @@ type Service struct {
 	CommandTopic string
 	Announcer    Announcer
 
-	mu      sync.Mutex
-	asked   map[string]time.Time
-	trackAt map[string]trackMark
+	mu               sync.Mutex
+	asked            map[string]time.Time
+	trackAt          map[string]trackMark
+	commandGates     map[string]chan struct{}
+	uncertainReplies map[string]map[string]bool
+	recoveryErr      error
 }
 
 func New(db store.Store, srv *mqtt.Server, commandTopic string, ann Announcer) *Service {
@@ -55,6 +93,11 @@ func New(db store.Store, srv *mqtt.Server, commandTopic string, ann Announcer) *
 		MQTT:         srv,
 		CommandTopic: commandTopic,
 		Announcer:    ann,
+	}
+	if db != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		s.recoveryErr = db.RecoverCommandActions(ctx)
+		cancel()
 	}
 	if srv != nil {
 		srv.DBMode = true
@@ -77,7 +120,7 @@ func (s *Service) OnAttach(sess *mqtt.Session) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	if err := s.DB.MarkSeen(ctx, sess.FP); err != nil {
-		log.Printf("remember car: %v", err)
+		sess.Logf("remember car: %v", err)
 	}
 }
 
@@ -107,25 +150,69 @@ func (s *Service) OnPublish(sess *mqtt.Session, topic string, payload []byte) er
 		return nil
 	}
 	plain := payload
+	decoded := false
 	if enc, ok := msg.Cipher(); ok {
 		sess.Mu.Lock()
 		key := sess.SessionKey
 		sess.Mu.Unlock()
 		if key == "" {
-			log.Printf("encrypted publish before login on %s", topic)
+			sess.Logf("encrypted publish before login on %s", topic)
 		} else if got, err := protocol.Decrypt(enc, key, msg.R, msg.Z); err != nil {
-			log.Printf("decrypt %s: %v", topic, err)
+			sess.Logf("decrypt %s: %v", topic, err)
 		} else {
 			plain = got
-			log.Printf("telemetry mt=%s %s", msg.Mt, plain)
-			sess.NoteReply(plain)
-			s.noteReport(sess, plain)
-			if model := vehicle.RecognizeRaw(plain); model != "" {
-				s.noteModel(sess, model)
+			decoded = true
+		}
+	} else if len(msg.Sers) > 0 && msg.Sers[0] == '[' {
+		plain, decoded = msg.Sers, true
+	} else if len(msg.Rs) > 0 && msg.Rs[0] == '[' {
+		plain, decoded = msg.Rs, true
+	}
+	if decoded {
+		sess.Logf("telemetry topic=%q mt=%s %s", topic, msg.Mt, plain)
+		if msg.Mt == "events" && json.Valid(plain) && s.DB != nil {
+			ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+			err := s.DB.SaveEventReceived(ctx, sess.FP, time.Now().UTC())
+			cancel()
+			if err != nil {
+				sess.Logf("event receipt: %v", err)
 			}
+		}
+		if err := s.noteCommandReplies(sess, plain); err != nil {
+			sess.Logf("save command reply: %v", err)
+			return err
+		}
+		sess.NoteReply(plain)
+		s.noteReport(sess, plain)
+		if model := vehicle.RecognizeRaw(plain); model != "" {
+			s.noteModel(sess, model)
 		}
 	}
 	sess.Remember(topic, plain)
+	return nil
+}
+
+func (s *Service) noteCommandReplies(sess *mqtt.Session, plain []byte) error {
+	sess.Mu.Lock()
+	carID := sess.CarID
+	sess.Mu.Unlock()
+	if carID == "" || s.DB == nil {
+		return nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	for _, reply := range mqtt.ParseReplies(plain) {
+		if reply.ServiceReqID == "" {
+			continue
+		}
+		status := "rejected"
+		if reply.Success {
+			status = "confirmed"
+		}
+		if err := s.DB.ResolveCommandSend(ctx, carID, reply.Command, reply.ServiceReqID, status); err != nil {
+			return err
+		}
+	}
 	return nil
 }
 
@@ -168,21 +255,21 @@ func (s *Service) noteModel(sess *mqtt.Session, model string) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	if err := s.DB.SetModel(ctx, carID, model); err != nil {
-		log.Printf("model: %v", err)
+		sess.Logf("model: %v", err)
 		return
 	}
-	log.Printf("car model %s", model)
+	sess.Logf("car model %s", model)
 }
 
 func (s *Service) answerLogin(sess *mqtt.Session, topic string, msg protocol.Message) {
 	key, err := protocol.NewSessionKey()
 	if err != nil {
-		log.Printf("session key: %v", err)
+		sess.Logf("session key: %v", err)
 		return
 	}
 	body, err := protocol.LoginReply(msg.Did, msg.R, key)
 	if err != nil {
-		log.Printf("login reply: %v", err)
+		sess.Logf("login reply: %v", err)
 		return
 	}
 	sess.Mu.Lock()
@@ -190,7 +277,7 @@ func (s *Service) answerLogin(sess *mqtt.Session, topic string, msg protocol.Mes
 	sess.Mu.Unlock()
 	for _, dest := range mqtt.ReplyTopics(sess, topic) {
 		if err := s.MQTT.PublishTo(sess, dest, body); err != nil {
-			log.Printf("login reply %s: %v", dest, err)
+			sess.Logf("login reply %s: %v", dest, err)
 		}
 	}
 }
@@ -227,12 +314,74 @@ func (s *Service) noteReport(sess *mqtt.Session, plain []byte) {
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancel()
 	if err := s.DB.SaveReport(ctx, sess.FP, next, time.Now().UTC()); err != nil {
-		log.Printf("report: %v", err)
+		sess.Logf("report: %v", err)
 	}
 	s.Observe(sess, plain)
 }
 
 func (s *Service) Command(ctx context.Context, user, carID string, req vehicle.Request) (map[string]any, error) {
+	return s.CommandAction(ctx, user, carID, req.Code, req.Code, []vehicle.Request{req})
+}
+
+func (s *Service) CommandAction(ctx context.Context, user, carID, code, label string, requests []vehicle.Request) (map[string]any, error) {
+	if len(requests) == 0 {
+		return nil, ErrSend
+	}
+	if s.recoveryErr != nil {
+		return nil, s.recoveryErr
+	}
+	if _, _, _, err := s.OwnedSession(ctx, user, carID); err != nil && !errors.Is(err, ErrOffline) {
+		return nil, err
+	}
+	name, err := s.DB.PersonName(ctx, user)
+	if err != nil {
+		return nil, err
+	}
+	id, err := s.DB.CreateAction(ctx, store.CommandLog{CarID: carID, UserID: user, Name: name, Code: code, Label: label, Expected: len(requests)})
+	if err != nil {
+		return nil, err
+	}
+	defer func() {
+		finishCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		if err := s.DB.FinishCommandAction(finishCtx, id); err != nil {
+			log.Printf("finish command action: %v", err)
+		}
+	}()
+	var result map[string]any
+	for _, req := range requests {
+		result, err = s.command(ctx, user, carID, id, req)
+		if err != nil {
+			return nil, err
+		}
+	}
+	return result, nil
+}
+
+func (s *Service) command(ctx context.Context, user, carID, actionID string, req vehicle.Request) (map[string]any, error) {
+	// Check ownership before creating or waiting on the per-car gate.
+	if _, _, _, err := s.OwnedSession(ctx, user, carID); err != nil && !errors.Is(err, ErrOffline) {
+		return nil, err
+	}
+	gate := s.commandGate(carID)
+	select {
+	case gate <- struct{}{}:
+	case <-ctx.Done():
+		return nil, ErrSend
+	}
+	defer func() { <-gate }()
+	if ctx.Err() != nil {
+		return nil, ErrSend
+	}
+	if req.Code == "SeatHeating" {
+		state, _, err := s.DB.Report(ctx, carID)
+		if err != nil {
+			return nil, err
+		}
+		if on, ok := state["climate_on"].(bool); !ok || !on {
+			return nil, ErrClimateOff
+		}
+	}
 	deadline := time.NewTimer(sendBudget)
 	defer deadline.Stop()
 	tick := time.NewTicker(200 * time.Millisecond)
@@ -255,6 +404,7 @@ func (s *Service) Command(ctx context.Context, user, carID string, req vehicle.R
 		case <-ctx.Done():
 			return nil, ErrSend
 		case <-deadline.C:
+			log.Printf("command send timeout user_id=%q car_id=%q command=%q wait=%s", user, carID, req.Code, sendBudget)
 			return nil, ErrSend
 		case <-tick.C:
 		}
@@ -276,12 +426,97 @@ func (s *Service) Command(ctx context.Context, user, carID string, req vehicle.R
 	if err != nil {
 		return nil, err
 	}
+	// Build can translate a button alias into the command code used on the wire.
+	var built struct {
+		Sers []struct {
+			CommandCode  string `json:"command_code"`
+			ServiceReqID string `json:"service_req_id"`
+		} `json:"sers"`
+	}
+	if err := json.Unmarshal(plain, &built); err != nil || len(built.Sers) == 0 {
+		return nil, ErrSend
+	}
+	command := built.Sers[0].CommandCode
+	allowIDLess, err := s.DB.BeginCommandSend(ctx, actionID, carID, command, built.Sers[0].ServiceReqID)
+	if err != nil {
+		return nil, err
+	}
+	s.mu.Lock()
+	allowIDLess = allowIDLess && !s.uncertainReplies[carID][command]
+	s.mu.Unlock()
+	replies, stop := sess.WaitForReply(command, built.Sers[0].ServiceReqID, allowIDLess)
+	defer stop()
 	for _, topic := range topics {
 		if err := s.MQTT.PublishTo(sess, topic, body); err != nil {
+			sess.Logf("command send failed user_id=%q request=%q topic=%q error=%v", user, reqID, topic, err)
+			s.markUncertain(carID, command)
+			s.unknownSend(built.Sers[0].ServiceReqID)
+			return nil, ErrReplyTimeout
+		}
+		sess.Logf("command sent user_id=%q request=%q topic=%q body=%s", user, reqID, topic, plain)
+	}
+	// Keep the gate even if the HTTP client disconnects: the car still runs the command.
+	timer := time.NewTimer(replyBudget)
+	defer timer.Stop()
+	select {
+	case reply := <-replies:
+		status := "rejected"
+		if reply.Success {
+			status = "confirmed"
+		}
+		persistCtx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		err := s.DB.ResolveCommandSend(persistCtx, carID, command, built.Sers[0].ServiceReqID, status)
+		cancel()
+		if err != nil {
+			s.markUncertain(carID, command)
+			s.unknownSend(built.Sers[0].ServiceReqID)
 			return nil, err
 		}
+		sess.Logf("command reply user_id=%q request=%q command=%q success=%t code=%d msg=%q", user, reqID, reply.Command, reply.Success, reply.Code, reply.Msg)
+		if !reply.Success {
+			return nil, &CommandRejectedError{Code: reply.Code, Message: reply.Msg}
+		}
+		return map[string]any{"car_id": carID, "topics": topics, "request": reqID}, nil
+	case <-timer.C:
+		s.markUncertain(carID, command)
+		s.unknownSend(built.Sers[0].ServiceReqID)
+		sess.Logf("command reply timeout user_id=%q request=%q command=%q wait=%s", user, reqID, built.Sers[0].CommandCode, replyBudget)
+		return nil, ErrReplyTimeout
 	}
-	return map[string]any{"car_id": carID, "topics": topics, "request": reqID}, nil
+}
+
+func (s *Service) unknownSend(id string) {
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	if err := s.DB.UnknownCommandSend(ctx, id); err != nil {
+		log.Printf("save command timeout: %v", err)
+	}
+}
+
+func (s *Service) commandGate(carID string) chan struct{} {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.commandGates == nil {
+		s.commandGates = make(map[string]chan struct{})
+	}
+	gate := s.commandGates[carID]
+	if gate == nil {
+		gate = make(chan struct{}, 1)
+		s.commandGates[carID] = gate
+	}
+	return gate
+}
+
+func (s *Service) markUncertain(carID, command string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.uncertainReplies == nil {
+		s.uncertainReplies = make(map[string]map[string]bool)
+	}
+	if s.uncertainReplies[carID] == nil {
+		s.uncertainReplies[carID] = make(map[string]bool)
+	}
+	s.uncertainReplies[carID][command] = true
 }
 
 // AskReport publishes the state query once, without waiting for the car to
@@ -294,6 +529,13 @@ func (s *Service) AskReport(ctx context.Context, user, carID string) (bool, erro
 	}
 	if did == "" || key == "" {
 		return false, ErrOffline
+	}
+	gate := s.commandGate(carID)
+	select {
+	case gate <- struct{}{}:
+		defer func() { <-gate }()
+	default:
+		return false, nil
 	}
 	if !s.markAsk(carID) {
 		return false, nil
@@ -319,10 +561,17 @@ func (s *Service) AskReport(ctx context.Context, user, carID string) (bool, erro
 		return false, err
 	}
 	for _, topic := range topics {
+		// A fire-and-forget query may later produce an uncorrelated ACK.
+		if err := s.DB.MarkCommandAmbiguous(ctx, carID, "QueryVehicleInfo"); err != nil {
+			s.clearAsk(carID)
+			return false, err
+		}
+		s.markUncertain(carID, "QueryVehicleInfo")
 		if err := s.MQTT.PublishTo(sess, topic, body); err != nil {
 			s.clearAsk(carID)
 			return false, ErrSend
 		}
+		sess.Logf("command sent user_id=%q request=%q topic=%q body=%s", user, reqID, topic, plain)
 	}
 	return true, nil
 }
@@ -354,16 +603,9 @@ func (s *Service) State(ctx context.Context, user, carID string) (map[string]any
 	if !ok {
 		return nil, ErrNotOwner
 	}
-	fp, err := s.DB.Fingerprint(ctx, carID)
-	if err != nil {
-		return nil, err
-	}
 	state, at, err := s.DB.Report(ctx, carID)
 	if err != nil {
 		return nil, err
-	}
-	if live := s.liveReport(fp); live != nil {
-		state = overlayReport(state, live)
 	}
 	if state == nil {
 		state = vehicle.Project(nil)
@@ -376,52 +618,14 @@ func (s *Service) State(ctx context.Context, user, carID string) (map[string]any
 	if !at.IsZero() {
 		body["updated_at"] = at.UTC().Format(time.RFC3339)
 	}
+	eventAt, err := s.DB.EventReceived(ctx, carID)
+	if err != nil {
+		return nil, err
+	}
+	if !eventAt.IsZero() {
+		body["event_received_at"] = eventAt.UTC().Format(time.RFC3339)
+	}
 	return body, nil
-}
-
-func (s *Service) liveReport(fp string) map[string]any {
-	if fp == "" {
-		return nil
-	}
-	sess := s.MQTT.SessionByFP(fp)
-	if sess == nil {
-		return nil
-	}
-	sess.Mu.Lock()
-	payloads := make([][]byte, len(sess.Messages))
-	for i, msg := range sess.Messages {
-		payloads[i] = []byte(msg.Payload)
-	}
-	sess.Mu.Unlock()
-	state := vehicle.Project(payloads)
-	if !vehicle.Useful(state) {
-		return nil
-	}
-	return state
-}
-
-func overlayReport(base, patch map[string]any) map[string]any {
-	if base == nil {
-		base = map[string]any{}
-	}
-	for key, value := range patch {
-		group, ok := value.(map[string]any)
-		if !ok {
-			base[key] = value
-			continue
-		}
-		dst, _ := base[key].(map[string]any)
-		if dst == nil {
-			dst = map[string]any{}
-		}
-		for innerKey, inner := range group {
-			if inner != nil {
-				dst[innerKey] = inner
-			}
-		}
-		base[key] = dst
-	}
-	return base
 }
 
 func (s *Service) Result(ctx context.Context, user, carID string) (any, error) {

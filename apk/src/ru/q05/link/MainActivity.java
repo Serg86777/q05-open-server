@@ -33,7 +33,7 @@ import java.util.Base64;
 import org.json.JSONObject;
 
 public class MainActivity extends Activity {
-    static final String DEFAULT_HOST = "q05.example.com";
+    static final String DEFAULT_HOST = BuildConfig.HOST;
     static final String DEFAULT_MQTT_PORT = "9961";
     static final String BOARD = "192.168.100.1";
 
@@ -48,6 +48,9 @@ public class MainActivity extends Activity {
     private Button code;
     private Button network;
     private Button networkBack;
+    private Button firewallOn;
+    private Button firewallOff;
+    private Button restart;
     private Button adbOn;
     private Button adbOff;
 
@@ -70,14 +73,17 @@ public class MainActivity extends Activity {
         note.setTextColor(Color.rgb(180, 190, 200));
         host = field(DEFAULT_HOST);
         mqttPort = field(DEFAULT_MQTT_PORT);
-        publicURL = field("https://q05.example.com");
+        publicURL = field("https://" + DEFAULT_HOST);
         mqttPort.setInputType(InputType.TYPE_CLASS_NUMBER);
         install = button("Подключить");
         code = button("Показать код");
         restore = button("Отключить");
-        apn = field("internet.mts.ru");
+        apn = field("internet");
         network = button("Включить мобильную сеть");
         networkBack = button("Вернуть заводскую сеть");
+        firewallOn = button("Запретить интернет блокам");
+        firewallOff = button("Разрешить интернет блокам");
+        restart = button("Перезапустить q05-link");
         adbOn = button("Включить ADB");
         adbOff = button("Выключить ADB");
         TextView warn = text("Код только для вас. Кто его отсканирует, получит доступ к машине.", 18);
@@ -106,10 +112,13 @@ public class MainActivity extends Activity {
         root.addView(install);
         root.addView(code);
         root.addView(restore);
+        root.addView(restart);
         root.addView(label("Точка доступа"));
         root.addView(apn);
         root.addView(network);
         root.addView(networkBack);
+        root.addView(firewallOn);
+        root.addView(firewallOff);
         root.addView(adbOn);
         root.addView(adbOff);
         root.addView(warn);
@@ -130,11 +139,20 @@ public class MainActivity extends Activity {
         restore.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { runInstall(true); }
         });
+        restart.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { restartLink(); }
+        });
         network.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { runNetwork(false); }
         });
         networkBack.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { runNetwork(true); }
+        });
+        firewallOn.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { runFirewall(true); }
+        });
+        firewallOff.setOnClickListener(new View.OnClickListener() {
+            public void onClick(View v) { runFirewall(false); }
         });
         adbOn.setOnClickListener(new View.OnClickListener() {
             public void onClick(View v) { setAdb(true); }
@@ -255,6 +273,42 @@ public class MainActivity extends Activity {
         }).start();
     }
 
+    private void restartLink() {
+        setBusy(true);
+        clearLog();
+        say("Перезапускаю q05-link…");
+        new Thread(new Runnable() {
+            public void run() {
+                try {
+                    sayLines(exec("systemctl restart q05-link.service", null));
+                    say("q05-link перезапущен.");
+                } catch (Exception e) {
+                    say(friendlyError(e));
+                } finally {
+                    setBusy(false);
+                }
+            }
+        }).start();
+    }
+
+    private void runFirewall(final boolean enable) {
+        setBusy(true);
+        clearLog();
+        say(enable ? "Запрещаю интернет блокам…" : "Разрешаю интернет блокам…");
+        new Thread(new Runnable() {
+            public void run() {
+                try {
+                    upload("q05-link", "/tbox/oemdata/q05/q05-link");
+                    sayLines(exec("chmod 755 /tbox/oemdata/q05/q05-link && /tbox/oemdata/q05/q05-link firewall " + (enable ? "--enable" : "--disable"), null));
+                } catch (Exception e) {
+                    say(friendlyError(e));
+                } finally {
+                    setBusy(false);
+                }
+            }
+        }).start();
+    }
+
     private void showCode() {
         final String server = host.getText().toString().trim();
         final String page = publicURL.getText().toString().trim();
@@ -291,9 +345,12 @@ public class MainActivity extends Activity {
             public void run() {
                 install.setEnabled(!busy);
                 restore.setEnabled(!busy);
+                restart.setEnabled(!busy);
                 code.setEnabled(!busy);
                 network.setEnabled(!busy);
                 networkBack.setEnabled(!busy);
+                firewallOn.setEnabled(!busy);
+                firewallOff.setEnabled(!busy);
                 adbOn.setEnabled(!busy);
                 adbOff.setEnabled(!busy);
             }

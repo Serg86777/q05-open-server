@@ -16,6 +16,7 @@ import (
 	"q05/internal/httpapi"
 	"q05/internal/mqtt"
 	"q05/internal/store"
+	"q05/internal/telegrambot"
 	"q05/internal/token"
 	"q05/internal/vehicle"
 )
@@ -57,9 +58,11 @@ func main() {
 
 	var fleetSvc *fleet.Service
 	var maxBot *bot.Bot
+	var telegramBot *telegrambot.Bot
 	if db != nil {
 		fleetSvc = fleet.New(db, mqttSrv, cfg.CommandTopic, nil)
 		maxBot = bot.New(fleetSvc, db, cfg.MaxToken, cfg.MaxBot)
+		telegramBot = telegrambot.New(maxBot, cfg.TelegramToken, cfg.TelegramBot, cfg.PublicURL)
 	}
 
 	cert, err := tls.LoadX509KeyPair(cfg.ServerCert, cfg.ServerKey)
@@ -80,6 +83,7 @@ func main() {
 		Certificates: []tls.Certificate{cert},
 		ClientAuth:   tls.RequestClientCert,
 		MinVersion:   tls.VersionTLS12,
+		NextProtos:   []string{mqtt.ProtocolCommands, mqtt.ProtocolData},
 	}
 	if clientCAs != nil {
 		tlsCfg.ClientCAs = clientCAs
@@ -97,17 +101,20 @@ func main() {
 	log.Printf("http %s", cfg.HTTP)
 	if maxBot != nil {
 		maxBot.Start()
+		telegramBot.Start()
 	}
 
 	mux := http.NewServeMux()
 	if db != nil {
 		httpapi.Register(mux, httpapi.Deps{
-			Fleet:     fleetSvc,
-			Bot:       maxBot,
-			DB:        db,
-			PublicURL: cfg.PublicURL,
-			BotToken:  cfg.BotToken,
-			MaxToken:  cfg.MaxToken,
+			Fleet:         fleetSvc,
+			Bot:           maxBot,
+			DB:            db,
+			PublicURL:     cfg.PublicURL,
+			BotToken:      cfg.BotToken,
+			MaxToken:      cfg.MaxToken,
+			TelegramToken: cfg.TelegramToken,
+			TelegramBot:   telegramBot,
 		})
 	} else {
 		mux.HandleFunc("GET /", handleTrunkPage)

@@ -1,6 +1,7 @@
 package vehicle
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
@@ -10,19 +11,31 @@ import (
 // AirPlan is one climate reservation. cmdReserveOpenAir reads
 // orderStartTime as "%Y-%m-%d %H-%M-%S", repetitionCycle as comma-separated
 // weekdays (its own default list writes Sunday as 0), and strategyID.
-// The saved airTemperature is later started as OpenAir, which multiplies
-// it by 0.1, so 20° leaves as 200. opration 2 is the value this command's
+// The saved airTemperature is later started as OpenAir, encoded in tenths.
+// opration 2 is this command's
 // translation table always sends. status is copied into the same tactic:
 // 1 keeps the task, 0 stores it off. Each run is 10 minutes.
 type AirPlan struct {
 	ID      string
 	Time    string
 	Weeks   string
-	Celsius int
+	Celsius float64
 	Active  bool
 }
 
 func ReserveAir(plan AirPlan) (map[string]any, error) {
+	tactic, err := reserveAirTactic(plan)
+	if err != nil {
+		return nil, err
+	}
+	data, err := json.Marshal([]map[string]any{tactic})
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"bookingACTactics": string(data)}, nil
+}
+
+func reserveAirTactic(plan AirPlan) (map[string]any, error) {
 	if plan.ID != "1" && plan.ID != "2" && plan.ID != "3" {
 		return nil, errors.New("задача расписания")
 	}
@@ -34,8 +47,9 @@ func ReserveAir(plan AirPlan) (map[string]any, error) {
 	if err != nil {
 		return nil, err
 	}
-	if plan.Celsius < 18 || plan.Celsius > 32 {
-		return nil, errors.New("температура от 18 до 32")
+	temperature, err := airTemperature(plan.Celsius)
+	if err != nil {
+		return nil, err
 	}
 	status := 0
 	if plan.Active {
@@ -47,7 +61,7 @@ func ReserveAir(plan AirPlan) (map[string]any, error) {
 		"strategyID":             plan.ID,
 		"opration":               2,
 		"status":                 status,
-		"airTemperature":         plan.Celsius * 10,
+		"airTemperature":         temperature,
 		"airRunTime":             10,
 		"airMode":                1,
 		"airOption":              1,
@@ -60,7 +74,7 @@ func ReservePhrase(plan AirPlan) string {
 	if !plan.Active {
 		return "Расписание " + plan.Time + " выключено"
 	}
-	return fmt.Sprintf("Климат %s, %d°", plan.Time, plan.Celsius)
+	return fmt.Sprintf("%s, %s", AirPhrase(plan.Celsius), plan.Time)
 }
 
 func clock(raw string) (int, int, bool) {

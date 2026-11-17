@@ -203,7 +203,7 @@ function normalizeTask(value: AirTask | undefined, fallback: AirTask): AirTask {
   if (!value || typeof value !== 'object') return fallback;
   const time = typeof value.time === 'string' && /^\d{2}:\d{2}$/.test(value.time) ? value.time : fallback.time;
   const weeks = typeof value.weeks === 'string' && weekDays(value.weeks).length > 0 ? weekDays(value.weeks).join(',') : fallback.weeks;
-  const celsius = typeof value.celsius === 'number' && value.celsius >= 18 && value.celsius <= 32 ? Math.round(value.celsius) : fallback.celsius;
+  const celsius = typeof value.celsius === 'number' && value.celsius >= 18 && value.celsius <= 32.5 && Number.isInteger(value.celsius * 2) ? value.celsius : fallback.celsius;
   return { id: fallback.id, time, weeks, celsius, active: Boolean(value.active) };
 }
 
@@ -268,7 +268,7 @@ export function ScheduleSheet({
                 <div className="plan-row" key={task.id}>
                   <button type="button" className="plan-main" onClick={() => setEdit(task)}>
                     <b>{task.time}</b>
-                    <span>{task.celsius}° · {daysText(task.weeks)}</span>
+                    <span>{task.celsius === 32.5 ? 'Hi' : `${task.celsius}°`} · {daysText(task.weeks)}</span>
                   </button>
                   <button
                     type="button"
@@ -319,9 +319,9 @@ function TaskEditor({
       <div className="air-line">
         <span>Температура</span>
         <div className="stepper">
-          <button type="button" aria-label="Холоднее" disabled={task.celsius <= 18} onClick={() => onChange({ ...task, celsius: task.celsius - 1 })}>−</button>
-          <b>{task.celsius}°</b>
-          <button type="button" aria-label="Теплее" disabled={task.celsius >= 32} onClick={() => onChange({ ...task, celsius: task.celsius + 1 })}>+</button>
+          <button type="button" aria-label="Холоднее" disabled={task.celsius <= 18} onClick={() => onChange({ ...task, celsius: task.celsius - 0.5 })}>−</button>
+          <b>{task.celsius === 32.5 ? 'Hi' : `${task.celsius}°`}</b>
+          <button type="button" aria-label="Теплее" disabled={task.celsius >= 32.5} onClick={() => onChange({ ...task, celsius: task.celsius + 0.5 })}>+</button>
         </div>
       </div>
       <div className="day-line">

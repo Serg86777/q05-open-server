@@ -2,6 +2,7 @@ import { useEffect, useState, type PointerEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { Button, Typography } from '@maxhub/max-ui';
 import { PlaceMap } from './map';
+import { appFetch } from './platform';
 
 export type MenuCar = { car_id: string; model: string; title?: string; phase: string; updated_at?: string };
 
@@ -148,7 +149,7 @@ export function Journal({
     let stop = false;
     setError('');
     const url = `/app/api/journal?car_id=${encodeURIComponent(carID)}&part=${page}&days=${days}`;
-    void fetch(url, { credentials: 'same-origin' })
+    function refresh() { void appFetch(url, { credentials: 'same-origin' })
       .then(async (res) => {
         if (!res.ok) throw new Error((await res.text()).trim() || 'Журнал не открылся');
         return res.json() as Promise<Record<string, unknown>>;
@@ -159,8 +160,12 @@ export function Journal({
       .catch((err: unknown) => {
         if (!stop) setError(err instanceof Error ? err.message : 'Журнал не открылся');
       });
+    }
+    refresh();
+    const timer = page === 'commands' ? window.setInterval(() => { if (!document.hidden) refresh(); }, 1000) : undefined;
     return () => {
       stop = true;
+      if (timer !== undefined) window.clearInterval(timer);
     };
   }, [carID, days, page, preview]);
 
@@ -204,11 +209,17 @@ function CommandList({ rows }: { rows: Record<string, unknown>[] }) {
         <li key={index}>
           <b>{text(row.label)}</b>
           <span>{text(row.name)}</span>
+          {typeof row.status === 'string' && row.status !== '' && <span>{commandStatus(row.status)}</span>}
           <small>{when(row.at)}</small>
+          {typeof row.status === 'string' && row.status !== '' && typeof row.updated_at === 'string' && typeof row.at === 'string' && Date.parse(row.updated_at) - Date.parse(row.at) >= 1000 && <small>Обновлено: {when(row.updated_at)}</small>}
         </li>
       ))}
     </ul>
   );
+}
+
+function commandStatus(status: string) {
+  return ({ pending: 'Ожидаем ответ', unknown: 'Результат неизвестен', confirmed: 'Подтверждена', rejected: 'Отклонена', incomplete: 'Не завершена' } as Record<string, string>)[status] ?? status;
 }
 
 function PeopleList({ rows }: { rows: Record<string, unknown>[] }) {

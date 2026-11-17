@@ -16,6 +16,8 @@
   "database_url": "postgres://q05:q05@db:5432/q05?sslmode=disable",
   "public_url": "https://q05.example.com",
   "bot_token": "CHANGE_ME_LONG_RANDOM",
+  "telegram_token": "",
+  "telegram_bot": "",
   "max_token": "",
   "max_bot": ""
 }

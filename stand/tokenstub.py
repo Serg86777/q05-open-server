@@ -16,69 +16,29 @@ TOKEN = {
     },
 }
 
-TEMPLATE = {
-    "code": 0,
-    "data": {
-        "mqttConnectionInfos": [
-            {
-                "clusterName": "local",
-                "apnType": 0,
-                "clusterInfos": [
-                    {
-                        "authType": 0,
-                        "brokerUrl": "192.168.100.110",
-                        "brokerPort": "9961",
-                        "qos": 1,
-                        "timeOutInterval": 120,
-                        "heartTimeInterval": 240,
-                    }
-                ],
-                "topicInfos": [
-                    {
-                        "msgType": "loginout",
-                        "pubTopics": ["login/up"],
-                        "subTopics": ["login/down"],
-                    },
-                    {
-                        "msgType": "commands",
-                        "pubTopics": ["cmd/up"],
-                        "subTopics": ["$vdp/40001"],
-                    },
-                    {
-                        "msgType": "property",
-                        "pubTopics": ["prop/up"],
-                        "subTopics": ["prop/down"],
-                    },
-                    {
-                        "msgType": "properties",
-                        "pubTopics": ["properties/up"],
-                        "subTopics": ["properties/down"],
-                    },
-                    {
-                        "msgType": "events",
-                        "pubTopics": ["events/up"],
-                        "subTopics": ["events/down"],
-                    },
-                    {
-                        "msgType": "msg",
-                        "pubTopics": ["msg/up"],
-                        "subTopics": ["msg/down"],
-                    },
-                    {
-                        "msgType": "data",
-                        "pubTopics": ["data/up"],
-                        "subTopics": ["data/down"],
-                    },
-                    {
-                        "msgType": "strategy",
-                        "pubTopics": ["strategy/up"],
-                        "subTopics": ["strategy/down"],
-                    },
-                ],
-            }
-        ]
-    },
-}
+def topic(kind, pubs, subs):
+    return {"msgType": kind, "pubTopics": pubs, "subTopics": subs}
+
+
+def cluster(name, port, topics):
+    return {"clusterName": name, "apnType": 0, "clusterInfos": [{
+        "authType": 0, "brokerUrl": "192.168.100.110", "brokerPort": port,
+        "qos": 1, "timeOutInterval": 120, "heartTimeInterval": 240,
+    }], "topicInfos": topics}
+
+
+login = topic("loginout", ["login/up"], ["login/down"])
+TEMPLATE = {"code": 0, "data": {"mqttConnectionInfos": [
+    cluster("commands", "9961", [
+        login, topic("commands", ["cmd/up"], ["$vdp/40001"]),
+        topic("properties", ["q05/properties/report", "q05/properties/get/res",
+                             "q05/properties/set/res"], ["prop/down", "properties/down"]),
+        topic("events", ["events/up"], ["events/down"]),
+        topic("msg", ["msg/up"], ["msg/down"]),
+        topic("strategy", ["q05/strategy/report"], ["strategy/down"]),
+    ]),
+    cluster("data", "9962", [login, topic("data", ["data/up"], ["data/down"])]),
+]}}
 
 
 class Handler(BaseHTTPRequestHandler):

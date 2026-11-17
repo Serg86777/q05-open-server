@@ -31,6 +31,7 @@ func TestMQTTPresentsTheUpstreamCertificate(t *testing.T) {
 		ClientAuth:   tls.RequireAnyClientCert,
 		ClientCAs:    pool,
 		MinVersion:   tls.VersionTLS12,
+		NextProtos:   []string{"q05-commands", "q05-data"},
 	})
 	defer backend.Close()
 	got := make(chan string, 1)
@@ -64,7 +65,7 @@ func TestMQTTPresentsTheUpstreamCertificate(t *testing.T) {
 		if err != nil {
 			return
 		}
-		bridgeUpstream(forward{name: "mqtt", dial: backend.Addr().String()}, clientCfg, conn)
+		bridgeUpstream(forward{name: "mqtt", dial: backend.Addr().String(), protocol: "q05-data"}, clientCfg, conn)
 	}()
 
 	conn, err := tls.Dial("tcp", ln.Addr().String(), &tls.Config{RootCAs: pool, ServerName: "127.0.0.1", MinVersion: tls.VersionTLS12})
@@ -81,6 +82,115 @@ func TestMQTTPresentsTheUpstreamCertificate(t *testing.T) {
 	}
 	if string(buf) != "pong" || <-got != "ping" {
 		t.Fatalf("%q", buf)
+	}
+}
+
+func TestPlainDataListenerUsesTLSUpstream(t *testing.T) {
+	dir := t.TempDir()
+	ca, caKey := newCA(t)
+	writePair(t, dir, "car", ca, caKey, nil, x509.ExtKeyUsageClientAuth)
+	writeCert(t, filepath.Join(dir, "ca.crt"), ca.Raw)
+	cert, key := mintPair(t, ca, caKey, nil, x509.ExtKeyUsageServerAuth)
+	pool := x509.NewCertPool()
+	pool.AddCert(ca)
+	backend := tls.NewListener(mustListen(t), &tls.Config{
+		Certificates: []tls.Certificate{mustPair(t, cert, key)},
+		ClientAuth:   tls.RequireAndVerifyClientCert, ClientCAs: pool,
+		MinVersion: tls.VersionTLS12, NextProtos: []string{"q05-data"},
+	})
+	defer backend.Close()
+	result := make(chan error, 1)
+	go func() {
+		conn, err := backend.Accept()
+		if err != nil {
+			result <- err
+			return
+		}
+		defer conn.Close()
+		_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+		buf := make([]byte, 4)
+		if _, err = io.ReadFull(conn, buf); err == nil && string(buf) == "ping" {
+			_, err = conn.Write([]byte("pong"))
+		} else if err == nil {
+			err = io.ErrUnexpectedEOF
+		}
+		result <- err
+	}()
+	job := forward{name: "mqtt-data", listen: "127.0.0.1:0", dial: backend.Addr().String(), protocol: "q05-data", plain: true}
+	ln, err := mqttListener(dir, job)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	cfg, err := upstreamTLS(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		if conn, err := ln.Accept(); err == nil {
+			bridgeUpstream(job, cfg, conn)
+		}
+	}()
+	conn, err := net.Dial("tcp", ln.Addr().String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	_ = conn.SetDeadline(time.Now().Add(5 * time.Second))
+	if _, err := conn.Write([]byte("ping")); err != nil {
+		t.Fatal(err)
+	}
+	buf := make([]byte, 4)
+	if _, err := io.ReadFull(conn, buf); err != nil {
+		t.Fatal(err)
+	}
+	if string(buf) != "pong" {
+		t.Fatalf("response %q", buf)
+	}
+	if err := <-result; err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestBridgeRejectsServerWithoutALPN(t *testing.T) {
+	dir := t.TempDir()
+	ca, caKey := newCA(t)
+	writePair(t, dir, "car", ca, caKey, nil, x509.ExtKeyUsageClientAuth)
+	writeCert(t, filepath.Join(dir, "ca.crt"), ca.Raw)
+	cert, key := mintPair(t, ca, caKey, nil, x509.ExtKeyUsageServerAuth)
+	backend := tls.NewListener(mustListen(t), &tls.Config{Certificates: []tls.Certificate{mustPair(t, cert, key)}})
+	defer backend.Close()
+	result := make(chan int, 1)
+	go func() {
+		conn, err := backend.Accept()
+		if err != nil {
+			result <- -1
+			return
+		}
+		defer conn.Close()
+		_ = conn.SetReadDeadline(time.Now().Add(3 * time.Second))
+		buf := make([]byte, 1)
+		n, _ := conn.Read(buf)
+		result <- n
+	}()
+	cfg, err := upstreamTLS(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	local, peer := net.Pipe()
+	defer peer.Close()
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		bridgeUpstream(forward{name: "mqtt", dial: backend.Addr().String(), protocol: "q05-data"}, cfg, local)
+	}()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("bridge did not reject server")
+	}
+	if n := <-result; n != 0 {
+		t.Fatalf("forwarded %d bytes", n)
 	}
 }
 

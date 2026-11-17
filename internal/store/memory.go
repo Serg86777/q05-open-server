@@ -9,27 +9,30 @@ import (
 
 // Memory is an in-process Store for tests.
 type Memory struct {
-	mu    sync.Mutex
-	byFP  map[string]*memCar
-	byID  map[string]*memCar
-	cache codeCache
-	binds map[string]Membership
-	names map[string]string
-	pins  map[string]PinState
-	cmds  []CommandLog
-	track []TrackPoint
-	power []chargeRow
+	mu              sync.Mutex
+	byFP            map[string]*memCar
+	byID            map[string]*memCar
+	cache           codeCache
+	binds           map[string]Membership
+	names           map[string]string
+	pins            map[string]PinState
+	cmds            []CommandLog
+	sends           []CommandSend
+	commandBarriers map[string]bool
+	track           []TrackPoint
+	power           []chargeRow
 }
 
 type memCar struct {
-	id       string
-	fp       string
-	did      string
-	model    string
-	title    string
-	seen     bool
-	report   []byte
-	reportAt time.Time
+	id              string
+	fp              string
+	did             string
+	model           string
+	title           string
+	seen            bool
+	report          []byte
+	reportAt        time.Time
+	eventReceivedAt time.Time
 }
 
 func NewMemory() *Memory {
@@ -84,6 +87,11 @@ func (m *Memory) Pair(_ context.Context, code, maxUserID string) (string, string
 		car = &memCar{id: carID, fp: fp}
 		m.byFP[fp] = car
 		m.byID[carID] = car
+	}
+	for key, member := range m.binds {
+		if member.CarID == car.id && strings.HasPrefix(key, "telegram:") != strings.HasPrefix(user, "telegram:") {
+			return "", "", ErrTaken
+		}
 	}
 	m.binds[user+"\x00"+car.id] = Membership{CarID: car.id, Role: "owner", Fingerprint: fp}
 	return car.id, fp, nil

@@ -15,15 +15,11 @@ import (
 // server that never asks for a certificate, while this process presents the
 // matching pair upstream.
 func serveMQTT(dir string, job forward) error {
-	serverCfg, err := listenerTLS(dir)
-	if err != nil {
-		return err
-	}
 	clientCfg, err := upstreamTLS(dir)
 	if err != nil {
 		return err
 	}
-	ln, err := tls.Listen("tcp", job.listen, serverCfg)
+	ln, err := mqttListener(dir, job)
 	if err != nil {
 		return err
 	}
@@ -36,6 +32,17 @@ func serveMQTT(dir string, job forward) error {
 		}
 		go bridgeUpstream(job, clientCfg, conn)
 	}
+}
+
+func mqttListener(dir string, job forward) (net.Listener, error) {
+	if job.plain {
+		return net.Listen("tcp", job.listen)
+	}
+	serverCfg, err := listenerTLS(dir)
+	if err != nil {
+		return nil, err
+	}
+	return tls.Listen("tcp", job.listen, serverCfg)
 }
 
 func listenerTLS(dir string) (*tls.Config, error) {
@@ -106,9 +113,18 @@ func bridgeUpstream(job forward, cfg *tls.Config, local net.Conn) {
 		job.watch.begin(time.Now())
 		local = job.watch.meter(local)
 	}
-	remote, err := (&tls.Dialer{NetDialer: &net.Dialer{Timeout: 10 * time.Second}, Config: cfg}).Dial("tcp", job.dial)
+	clientCfg := cfg.Clone()
+	if job.protocol != "" {
+		clientCfg.NextProtos = []string{job.protocol}
+	}
+	remote, err := (&tls.Dialer{NetDialer: &net.Dialer{Timeout: 10 * time.Second}, Config: clientCfg}).Dial("tcp", job.dial)
 	if err != nil {
 		logLimited(job.name, "dial "+job.dial+": "+err.Error())
+		return
+	}
+	if job.protocol != "" && remote.(*tls.Conn).ConnectionState().NegotiatedProtocol != job.protocol {
+		logLimited(job.name, "server did not confirm MQTT channel")
+		remote.Close()
 		return
 	}
 	bridgePair(local, remote)

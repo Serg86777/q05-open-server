@@ -83,7 +83,7 @@ const trunkPage = `<!DOCTYPE html>
   </div>
   <div id="map"></div>
   <section class="cmds">
-    <button type="button" data-code="OpenWindow" data-label="Открыть окна" data-params='{"openWindDeg":100}'>Открыть окна</button>
+    <button type="button" data-code="OpenWindow" data-label="Открыть окна" data-params='{"openWindDeg":11}'>Открыть окна</button>
     <button type="button" data-code="WindowSlit" data-label="Проветрить окна">Проветрить</button>
     <button type="button" class="stop" data-code="CloseWindow" data-label="Закрыть окна">Закрыть окна</button>
     <button type="button" data-code="DoorLockControl" data-label="Открыть двери" data-params='{"driverDoorLockStatus":1}'>Открыть двери</button>
@@ -136,7 +136,8 @@ function render(d) {
   document.getElementById("tyre-rl").textContent = bar(tyres.rl);
   document.getElementById("tyre-rr").textContent = bar(tyres.rr);
   const soc = d.soc == null ? 0 : d.soc;
-  const climate = d.climate_on ? "включён, " + text(d.climate_set, "°") : "выключен";
+  const setpoint = d.climate_set === 17.5 ? "Lo" : d.climate_set === 32.5 ? "Hi" : text(d.climate_set, "°");
+  const climate = d.climate_on ? "включён, " + setpoint : "выключен";
   const power = d.power_off === true ? "OFF" : (d.power_off === false ? "не OFF" : "—");
   const cards = [
     ["Заряд", text(d.soc, "%"), true],

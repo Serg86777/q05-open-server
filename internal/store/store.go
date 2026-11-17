@@ -151,6 +151,8 @@ type Store interface {
 	SaveReport(ctx context.Context, fingerprint string, patch map[string]any, at time.Time) error
 	// Report returns the stored projection and the time of the last saved report.
 	Report(ctx context.Context, carID string) (map[string]any, time.Time, error)
+	SaveEventReceived(ctx context.Context, fingerprint string, at time.Time) error
+	EventReceived(ctx context.Context, carID string) (time.Time, error)
 	RememberName(ctx context.Context, maxUserID, name string) error
 	PersonName(ctx context.Context, maxUserID string) (string, error)
 	LoadPin(ctx context.Context, maxUserID string) (PinState, error)
@@ -158,6 +160,13 @@ type Store interface {
 	Release(ctx context.Context, maxUserID, carID string) error
 	LogCommand(ctx context.Context, row CommandLog) error
 	Commands(ctx context.Context, carID string, limit int) ([]CommandLog, error)
+	CreateAction(ctx context.Context, row CommandLog) (string, error)
+	BeginCommandSend(ctx context.Context, actionID, carID, code, requestID string) (bool, error)
+	MarkCommandAmbiguous(ctx context.Context, carID, code string) error
+	ResolveCommandSend(ctx context.Context, carID, code, requestID, status string) error
+	UnknownCommandSend(ctx context.Context, requestID string) error
+	FinishCommandAction(ctx context.Context, actionID string) error
+	RecoverCommandActions(ctx context.Context) error
 	MembersOf(ctx context.Context, carID string) ([]Member, error)
 	AddTrack(ctx context.Context, row TrackPoint) error
 	Tracks(ctx context.Context, carID string, from, to time.Time) ([]TrackPoint, error)
@@ -167,12 +176,18 @@ type Store interface {
 
 // CommandLog is one command that left the server for a car.
 type CommandLog struct {
-	CarID  string
-	UserID string
-	Name   string
-	Code   string
-	Label  string
-	At     time.Time
+	ID        string
+	CarID     string
+	UserID    string
+	Name      string
+	Code      string
+	Label     string
+	At        time.Time
+	Status    string
+	UpdatedAt time.Time
+	Expected  int
+	Finished  bool
+	Late      bool
 }
 
 // Member is one person allowed to use a car.

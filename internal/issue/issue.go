@@ -20,10 +20,8 @@ import (
 	"time"
 )
 
-// Gate is the POST field a board sends. It stops a scanner that only opens the port.
-// Change before production. Server issue_gate must match this value
-// (or override via config; the board binary always sends this constant).
-const Gate = "CHANGE_ME_ISSUE_GATE"
+// Gate is embedded at build time and must match the server's issue_gate.
+var Gate string
 
 // LinkIPs are the only names a local listener certificate may carry.
 var LinkIPs = []net.IP{

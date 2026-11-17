@@ -1,0 +1,40 @@
+services:
+  server:
+    environment:
+      VIRTUAL_HOST: ${Q05_DOMAIN:?Set Q05_DOMAIN to your public domain}
+      VIRTUAL_PORT: "9962"
+      ACME_HOST: ${Q05_DOMAIN:?Set Q05_DOMAIN to your public domain}
+      LETSENCRYPT_HOST: $Q05_DOMAIN
+    expose:
+      - "9962"
+
+  nginx-proxy:
+    image: nginxproxy/nginx-proxy:1.11
+    ports:
+      - "80:80"
+      - "443:443"
+    labels:
+      - com.github.nginx-proxy.nginx
+    volumes:
+      - proxy-certs:/etc/nginx/certs:ro
+      - proxy-html:/usr/share/nginx/html
+      - /var/run/docker.sock:/tmp/docker.sock:ro
+    restart: unless-stopped
+
+  acme-companion:
+    image: nginxproxy/acme-companion:2.8
+    depends_on:
+      - nginx-proxy
+    environment:
+      DEFAULT_EMAIL: ${ACME_EMAIL:?Set ACME_EMAIL to your email address}
+    volumes:
+      - proxy-certs:/etc/nginx/certs
+      - proxy-html:/usr/share/nginx/html
+      - proxy-acme:/etc/acme.sh
+      - /var/run/docker.sock:/var/run/docker.sock:ro
+    restart: unless-stopped
+
+volumes:
+  proxy-certs:
+  proxy-html:
+  proxy-acme:

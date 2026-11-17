@@ -5,9 +5,11 @@ import { PlaceMap } from './map';
 import { Drawer, Journal, overlayRoot } from './menu';
 import { AccountSheet, LockGate, accountHeaders, deviceID } from './account';
 import { ScheduleSheet, SeatControls, sameSeats, seatLevels, type AirTask, type SeatLevels } from './climate';
+import { appFetch, webApp } from './platform';
 import './app.css';
 
 type Command = { code: string; label: string };
+type AirSettings = { celsius: number; fan: number; minutes: number; defrost: boolean; purifier: boolean };
 
 type Sides = {
   driver?: number | boolean | null;
@@ -23,6 +25,40 @@ type Tyres = {
   rr?: number | null;
 };
 
+type Motor = {
+  number: number;
+  state: number;
+  controller_c: number;
+  rpm: number;
+  torque_nm: number;
+  motor_c: number;
+  voltage_v: number;
+  current_a: number;
+};
+type BatteryExtremes = {
+  max_voltage_subsystem: number;
+  max_voltage_cell: number;
+  max_voltage_v: number;
+  min_voltage_subsystem: number;
+  min_voltage_cell: number;
+  min_voltage_v: number;
+  max_temp_subsystem: number;
+  max_temp_sensor: number;
+  max_temp_c: number;
+  min_temp_subsystem: number;
+  min_temp_sensor: number;
+  min_temp_c: number;
+};
+type BatteryVoltage = {
+  number: number;
+  voltage_v: number;
+  current_a: number;
+  total_cells: number;
+  first_cell: number;
+  cells_v: number[];
+};
+type BatteryTemperature = { number: number; sensors_c: number[] };
+
 type Car = {
   car_id: string;
   model: string;
@@ -30,16 +66,23 @@ type Car = {
   online: boolean;
   phase: 'online' | 'waiting' | 'stale';
   updated_at?: string;
+  event_received_at?: string;
+  state_changed_at?: Record<string, string>;
   vin?: string;
   soc?: number;
   range_km?: number;
   odometer_km?: number;
   outside_c?: number;
   cabin_c?: number;
+  ignition_on?: boolean;
+  shift_position?: number;
   climate_set?: number;
   climate_fan?: number;
   climate_on?: boolean;
   defrost?: boolean;
+  rear_defrost?: boolean;
+  rear_left_seat_heat_code?: number;
+  rear_right_seat_heat_code?: number;
   seat_heat_driver?: number;
   seat_heat_passenger?: number;
   seat_vent_driver?: number;
@@ -49,6 +92,11 @@ type Car = {
   locked?: boolean;
   low_beam?: boolean;
   high_beam?: boolean;
+  position_lamp?: boolean;
+  front_fog_lamp?: boolean;
+  rear_fog_lamp?: boolean;
+  turn_left?: boolean;
+  turn_right?: boolean;
   power_off?: boolean;
   aux_v?: number;
   pack_v?: number;
@@ -62,8 +110,37 @@ type Car = {
   doors?: Sides;
   windows?: Sides;
   tyres_kpa?: Tyres;
+  tyre_warnings?: Tyres;
+  motors?: Motor[];
+  battery_extremes?: BatteryExtremes;
+  battery_voltages?: BatteryVoltage[];
+  battery_temperatures?: BatteryTemperature[];
+  alarms?: { level: number; mask: number; codes_unparsed?: boolean };
   commands: Command[];
+  recent_actions?: { id: string; label: string; status: string; late: boolean }[];
 };
+
+function Diagnostics({ car }: { car: Car }) {
+  const e = car.battery_extremes;
+  if (!e && !car.battery_voltages && !car.battery_temperatures && !car.motors && !car.alarms) return null;
+  return <section className="diagnostics" aria-label="Диагностика">
+    <Typography.Text variant="body-strong">Диагностика</Typography.Text>
+    {e && <div>
+      <div>Ячейки: {e.min_voltage_v.toFixed(3)}–{e.max_voltage_v.toFixed(3)} В (мин. {e.min_voltage_subsystem}/{e.min_voltage_cell}, макс. {e.max_voltage_subsystem}/{e.max_voltage_cell})</div>
+      <div>Температура: {e.min_temp_c}–{e.max_temp_c} °C (мин. {e.min_temp_subsystem}/{e.min_temp_sensor}, макс. {e.max_temp_subsystem}/{e.max_temp_sensor})</div>
+    </div>}
+    {car.battery_voltages?.map((v, i) => <details key={`v${i}`}>
+      <summary>Батарея {v.number}: {v.voltage_v.toFixed(1)} В, {v.current_a.toFixed(1)} А · ячеек {v.total_cells}{v.cells_v.length ? ` · ${Math.min(...v.cells_v).toFixed(3)}–${Math.max(...v.cells_v).toFixed(3)} В` : ''}</summary>
+      <div className="diagnostic-values">{v.cells_v.map((value, j) => <span key={j}>{v.first_cell + j}: {value.toFixed(3)} В</span>)}</div>
+    </details>)}
+    {car.battery_temperatures?.map((v, i) => <details key={`t${i}`}>
+      <summary>Подсистема {v.number}: датчиков {v.sensors_c.length}{v.sensors_c.length ? ` · ${Math.min(...v.sensors_c)}–${Math.max(...v.sensors_c)} °C` : ''}</summary>
+      <div className="diagnostic-values">{v.sensors_c.map((value, j) => <span key={j}>{j + 1}: {value} °C</span>)}</div>
+    </details>)}
+    {car.motors?.map((m, i) => <div key={`m${i}`}>Двигатель {m.number}: состояние {m.state}, {m.rpm} об/мин, {m.torque_nm.toFixed(1)} Н·м; двигатель {m.motor_c} °C, контроллер {m.controller_c} °C, {m.voltage_v.toFixed(1)} В, {m.current_a.toFixed(1)} А</div>)}
+    {car.alarms && <div>Тревоги: уровень {car.alarms.level}, маска 0x{car.alarms.mask.toString(16).toUpperCase().padStart(8, '0')}{car.alarms.codes_unparsed ? ' · коды не расшифрованы' : ''}</div>}
+  </section>;
+}
 
 type Phase = 'loading' | 'outside' | 'ready' | 'expired' | 'denied' | 'locked';
 type Side = 'open' | 'close' | 'vent' | null;
@@ -72,7 +149,7 @@ const preview =
   import.meta.env.DEV && new URLSearchParams(window.location.search).get('preview') === '1';
 
 export function App() {
-  const initData = window.WebApp?.initData ?? '';
+  const initData = webApp?.initData ?? '';
   const [phase, setPhase] = useState<Phase>(initData || preview ? 'loading' : 'outside');
   const [name, setName] = useState('');
   const [userID, setUserID] = useState('');
@@ -94,7 +171,11 @@ export function App() {
   const [schedule, setSchedule] = useState(false);
   const [seatDraft, setSeatDraft] = useState<SeatLevels | null>(null);
   const [sending, setSending] = useState(false);
+  const sendingRef = useRef(false);
+  const climateTimer = useRef<number | null>(null);
+  const climatePending = useRef<AirSettings | null>(null);
   const [toasts, pushToast] = useToasts();
+  const actionStatuses = useRef<Map<string, string> | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [journal, setJournal] = useState<'commands' | 'people' | 'trips' | 'charges' | null>(null);
   const previewLock = preview && new URLSearchParams(window.location.search).get('lock') === '1';
@@ -161,7 +242,7 @@ export function App() {
       }
       setPhase('loading');
       try {
-        const auth = await fetch('/app/auth', {
+        const auth = await appFetch('/app/auth', {
           method: 'POST',
           credentials: 'same-origin',
           headers: { 'Content-Type': 'text/plain;charset=UTF-8' },
@@ -189,7 +270,7 @@ export function App() {
             }),
           );
         }
-        const accountRes = await fetch('/app/api/account', { credentials: 'same-origin', headers: accountHeaders() });
+        const accountRes = await appFetch('/app/api/account', { credentials: 'same-origin', headers: accountHeaders() });
         if (accountRes.status === 401) {
           setPhase('expired');
           return;
@@ -213,7 +294,7 @@ export function App() {
             return;
           }
         }
-        const list = await fetch('/app/api/cars', { credentials: 'same-origin' });
+        const list = await appFetch('/app/api/cars', { credentials: 'same-origin' });
         if (list.status === 401) {
           setPhase('expired');
           return;
@@ -237,7 +318,7 @@ export function App() {
 
   const askCar = useCallback((carID: string) => {
     if (preview || !carID) return;
-    void fetch('/app/api/refresh', {
+    void appFetch('/app/api/refresh', {
       method: 'POST',
       credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json' },
@@ -249,7 +330,7 @@ export function App() {
 
   async function reloadAccount() {
     if (preview) return;
-    const res = await fetch('/app/api/account', { credentials: 'same-origin', headers: accountHeaders() });
+    const res = await appFetch('/app/api/account', { credentials: 'same-origin', headers: accountHeaders() });
     if (!res.ok) return;
     const account = (await res.json()) as { id?: string; name?: string; pin_on?: boolean; skip?: number };
     setUserID(account.id ?? '');
@@ -275,7 +356,7 @@ export function App() {
       }
       return { ok: false, lock_for: 0 };
     }
-    const res = await fetch('/app/api/account/unlock', {
+    const res = await appFetch('/app/api/account/unlock', {
       method: 'POST',
       credentials: 'same-origin',
       headers: { 'Content-Type': 'application/json', ...accountHeaders() },
@@ -294,7 +375,7 @@ export function App() {
 
   const refreshCars = useCallback(async () => {
     if (preview) return;
-    const list = await fetch('/app/api/cars', { credentials: 'same-origin' });
+    const list = await appFetch('/app/api/cars', { credentials: 'same-origin' });
     if (list.status === 401) {
       setPhase('expired');
       return;
@@ -308,6 +389,22 @@ export function App() {
       return (next.find((car) => car.online) ?? next[0])?.car_id ?? '';
     });
   }, []);
+
+  useEffect(() => {
+    if (phase !== 'ready' || preview) return;
+    const previous = actionStatuses.current;
+    const next = new Map(previous ?? []);
+    for (const item of cars) {
+      for (const action of item.recent_actions ?? []) {
+        const before = previous?.get(action.id);
+        if (before && before !== action.status && action.late && (action.status === 'confirmed' || action.status === 'rejected')) {
+          pushToast(action.status === 'confirmed', `${action.label}: автомобиль ${action.status === 'confirmed' ? 'подтвердил команду' : 'отклонил команду'}`);
+        }
+        next.set(action.id, action.status);
+      }
+    }
+    actionStatuses.current = next;
+  }, [cars, phase, pushToast]);
 
   useEffect(() => {
     void load();
@@ -351,16 +448,17 @@ export function App() {
 
   async function send(
     command: Command,
-    air?: { celsius: number; fan: number; minutes: number; defrost: boolean; purifier: boolean },
+    air?: AirSettings,
     extra?: {
       seat?: { left_heat: number; right_heat: number; left_vent: number; right_vent: number; mode: 'heat' | 'vent' };
       reserve?: { task_id: string; time: string; weeks: string; celsius: number; active: boolean };
     },
   ) {
-    if (!car) return false;
+    if (!car || sendingRef.current) return false;
+    sendingRef.current = true;
     setSending(true);
     try {
-      const res = await fetch('/app/api/command', {
+      const res = await appFetch('/app/api/command', {
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
@@ -371,16 +469,24 @@ export function App() {
         return false;
       }
       if (!res.ok) {
-        pushToast(false, (await res.text()).trim() || 'Не удалось отправить');
+        const text = (await res.text()).trim();
+        let result: { status?: string; error?: string } = {};
+        try { result = JSON.parse(text); } catch { /* Plain-text errors remain supported. */ }
+        if (result.status === 'unknown') {
+          pushToast(null, 'Машина не ответила. Команда могла выполниться — проверьте состояние перед повтором.');
+        } else {
+          pushToast(false, result.error || text || 'Не удалось отправить');
+        }
         return false;
       }
-      pushToast(true, air ? `Климат ${formatDegrees(air.celsius)}°` : command.label || 'Команда отправлена');
+      pushToast(true, air ? `Климат ${formatDegrees(air.celsius)}: машина подтвердила команду` : 'Машина подтвердила команду');
       tap('medium');
       return true;
     } catch {
-      pushToast(false, 'Не удалось отправить');
+      pushToast(null, 'Связь с сервером прервалась. Команда могла выполниться — проверьте состояние перед повтором.');
       return false;
     } finally {
+      sendingRef.current = false;
       setSending(false);
     }
   }
@@ -403,7 +509,16 @@ export function App() {
   const trunk = flagState(car?.trunk_open, 'открыт', 'закрыт');
   const lockSide: Side = car?.locked === true ? 'close' : car?.locked === false ? 'open' : null;
   const climate = flagState(car?.climate_on, 'включён', 'выключен');
+  const outsideTemp = car?.outside_c === 25 && car.ignition_on !== true ? undefined : car?.outside_c;
   const point = typeof car?.lat === 'number' && typeof car?.lng === 'number';
+
+  useEffect(() => {
+    return () => {
+      if (climateTimer.current != null) window.clearTimeout(climateTimer.current);
+      climateTimer.current = null;
+      climatePending.current = null;
+    };
+  }, [car?.car_id]);
 
   useEffect(() => {
     setDraft(null);
@@ -429,35 +544,59 @@ export function App() {
     return { celsius, fan: nextFan, minutes: nextMinutes, defrost: nextDefrost, purifier: nextPurifier };
   }
 
+  function cancelClimate() {
+    if (climateTimer.current != null) window.clearTimeout(climateTimer.current);
+    climateTimer.current = null;
+    climatePending.current = null;
+  }
+
+  function queueClimate(changes: Partial<AirSettings>) {
+    if (!airOn) return;
+    climatePending.current = { ...(climatePending.current ?? airBody(Math.max(18, setpoint))), ...changes };
+    if (climateTimer.current != null) window.clearTimeout(climateTimer.current);
+    const flush = () => {
+      if (sendingRef.current) {
+        climateTimer.current = window.setTimeout(flush, 100);
+        return;
+      }
+      const settings = climatePending.current;
+      climatePending.current = null;
+      climateTimer.current = null;
+      if (settings) void send(airOn, settings);
+    };
+    climateTimer.current = window.setTimeout(flush, 2000);
+  }
+
   function applyTemp(next: number) {
     if (!airOn || sending) return;
-    const value = Math.min(32, Math.max(17.5, roundHalf(next)));
+    const value = Math.min(32.5, Math.max(18, roundHalf(next)));
     setDraft(value);
-    void send(airOn, airBody(value));
+    queueClimate({ celsius: value });
   }
 
   function applyFan(next: number) {
     const value = Math.min(8, Math.max(1, next));
     setFan(value);
-    if (car?.climate_on && airOn && !sending) void send(airOn, airBody(setpoint, value));
+    if (car?.climate_on && airOn && !sending) queueClimate({ fan: value });
   }
 
   function applyMinutes(value: number) {
     setMinutes(value);
-    if (car?.climate_on && airOn && !sending) void send(airOn, airBody(setpoint, fanLevel, defrostOn, purifier, value));
+    if (car?.climate_on && airOn && !sending) queueClimate({ minutes: value });
   }
 
   function applyDefrost(next: boolean) {
     setDefrost(next);
-    if (car?.climate_on && airOn && !sending) void send(airOn, airBody(setpoint, fanLevel, next));
+    if (car?.climate_on && airOn && !sending) queueClimate({ defrost: next });
   }
 
   function applyPurifier(next: boolean) {
     setPurifier(next);
-    if (car?.climate_on && airOn && !sending) void send(airOn, airBody(setpoint, fanLevel, defrostOn, next));
+    if (car?.climate_on && airOn && !sending) queueClimate({ purifier: next });
   }
 
   function applySeats(next: SeatLevels, label: string, mode: 'heat' | 'vent') {
+    if (car?.climate_on !== true || sending) return;
     setSeatDraft(next);
     void send(
       { code: 'SeatHeating', label },
@@ -476,7 +615,7 @@ export function App() {
 
   function applyPlan(task: AirTask) {
     void send(
-      { code: 'ReserveOpenAir', label: task.active ? `Климат ${task.time}, ${task.celsius}°` : `Расписание ${task.time} выключено` },
+      { code: 'ReserveOpenAir', label: 'Расписание климата' },
       undefined,
       { reserve: { task_id: task.id, time: task.time, weeks: task.weeks, celsius: task.celsius, active: task.active } },
     );
@@ -490,7 +629,7 @@ export function App() {
         </Flex>
       )}
       {phase === 'outside' && (
-        <Typography.Text variant="body">Открой приложение кнопкой бота в MAX.</Typography.Text>
+        <Typography.Text variant="body">Открой приложение кнопкой бота в MAX или Telegram.</Typography.Text>
       )}
       {phase === 'expired' && (
         <Typography.Text variant="body">
@@ -554,6 +693,8 @@ export function App() {
                 {typeof car.range_km === 'number' && <span>{Math.round(car.range_km)} км</span>}
                 {car.vin && <span>VIN {car.vin}</span>}
               </p>
+              <span className="report-time">{reportTime(car.updated_at)}</span>
+              <span className="report-time">{eventTime(car.event_received_at)}</span>
             </button>
             {point ? (
               <div className="map-card">
@@ -651,13 +792,13 @@ export function App() {
             </div>
           )}
 
-          {(airOn || airOff || reported != null || typeof car.cabin_c === 'number') && (
+          {(airOn || airOff || reported != null || typeof car.cabin_c === 'number' || typeof outsideTemp === 'number') && (
             <section className="block climate">
               <div className="block-head">
                 <Typography.Text variant="body-strong">Климат</Typography.Text>
                 <Typography.Text variant="body" color="secondary">
                   {climate.text}
-                  {typeof car.cabin_c === 'number' ? ` · салон ${car.cabin_c.toFixed(1)}°` : ''}
+                  {typeof outsideTemp === 'number' ? ` · на улице ${outsideTemp}°` : ''}
                 </Typography.Text>
               </div>
               <StatusPair
@@ -667,28 +808,28 @@ export function App() {
                 closeState="выключен"
                 current={climate.current}
                 disabled={sending}
-                onOpen={airOn ? () => void send(airOn, airBody(setpoint)) : undefined}
-                onClose={airOff ? () => void send(airOff) : undefined}
+                onOpen={airOn ? () => { cancelClimate(); void send(airOn, airBody(Math.max(18, setpoint))); } : undefined}
+                onClose={airOff ? () => { cancelClimate(); void send(airOff); } : undefined}
               />
               <div className="climate-row">
                 <button
                   type="button"
                   className="round"
                   aria-label="Холоднее"
-                  disabled={!airOn || sending || setpoint <= 17.5}
+                  disabled={!airOn || sending || setpoint <= 18}
                   onClick={() => applyTemp(setpoint - 0.5)}
                 >
                   −
                 </button>
                 <div className="temp">
-                  <strong>{formatDegrees(setpoint)}°</strong>
-                  {typeof car.outside_c === 'number' && <em>на улице {Math.round(car.outside_c)}°</em>}
+                  <strong>{formatDegrees(setpoint)}</strong>
+                  {typeof car.cabin_c === 'number' && <em>салон {car.cabin_c.toFixed(1)}°</em>}
                 </div>
                 <button
                   type="button"
                   className="round"
                   aria-label="Теплее"
-                  disabled={!airOn || sending || setpoint >= 32}
+                  disabled={!airOn || sending || setpoint >= 32.5}
                   onClick={() => applyTemp(setpoint + 0.5)}
                 >
                   +
@@ -710,7 +851,7 @@ export function App() {
                 <span>Время</span>
                 <div className="chips">
                   {[10, 15, 20, 30].map((value) => (
-                    <button key={value} type="button" className={minutes === value ? 'on' : ''} onClick={() => applyMinutes(value)}>
+                    <button key={value} type="button" className={minutes === value ? 'on' : ''} disabled={sending} onClick={() => applyMinutes(value)}>
                       {value}
                     </button>
                   ))}
@@ -718,13 +859,13 @@ export function App() {
               </div>
               <div className="air-line">
                 <span>Стекло</span>
-                <button type="button" className={defrostOn ? 'chip on' : 'chip'} onClick={() => applyDefrost(!defrostOn)}>
+                <button type="button" className={defrostOn ? 'chip on' : 'chip'} disabled={sending} onClick={() => applyDefrost(!defrostOn)}>
                   {defrostOn ? 'обогрев' : 'выкл'}
                 </button>
               </div>
               <div className="air-line">
                 <span>Очиститель</span>
-                <button type="button" className={purifier ? 'chip on' : 'chip'} onClick={() => applyPurifier(!purifier)}>
+                <button type="button" className={purifier ? 'chip on' : 'chip'} disabled={sending} onClick={() => applyPurifier(!purifier)}>
                   {purifier ? 'вкл' : 'выкл'}
                 </button>
               </div>
@@ -740,10 +881,10 @@ export function App() {
               <div className="block-head">
                 <Typography.Text variant="body-strong">Сиденья</Typography.Text>
                 <Typography.Text variant="description" color="secondary">
-                  3 уровня
+                  {car.climate_on === true ? '3 уровня' : 'Включите климат'}
                 </Typography.Text>
               </div>
-              <SeatControls levels={seats} disabled={sending} onChange={applySeats} />
+              <SeatControls levels={seats} disabled={sending || car.climate_on !== true} onChange={applySeats} />
             </section>
           )}
 
@@ -756,6 +897,7 @@ export function App() {
         </div>
       )}
 
+      {sending && createPortal(<div className="command-pending" role="status">Ожидаем ответ автомобиля…</div>, overlayRoot())}
       <ToastStack items={toasts} />
 
       {schedule && car && createPortal(
@@ -772,12 +914,31 @@ export function App() {
             <CellSimple height="compact" title="Тяговая батарея" after={volts(car.pack_v)} />
             <CellSimple height="compact" title="Заряд" after={typeof car.soc === 'number' ? `${Math.round(car.soc)}%` : '—'} />
             <CellSimple height="compact" title="Запас хода" after={typeof car.range_km === 'number' ? `${Math.round(car.range_km)} км` : '—'} />
+            <CellSimple height="compact" title="Зажигание" after={onOff(car.ignition_on)} />
+            <CellSimple height="compact" title="Передача" after={typeof car.shift_position === 'number' ? String(car.shift_position) : '—'} />
           </CellList>
+          <CellList mode="island">
+            <CellSimple height="compact" title="Обогрев заднего стекла" after={onOff(car.rear_defrost)} />
+            <CellSimple height="compact" title="Обогрев заднего левого сиденья" after={seatHeatCode(car.rear_left_seat_heat_code)} />
+            <CellSimple height="compact" title="Обогрев заднего правого сиденья" after={seatHeatCode(car.rear_right_seat_heat_code)} />
+            <CellSimple height="compact" title="Габариты" after={onOff(car.position_lamp)} />
+            <CellSimple height="compact" title="Передние противотуманные фары" after={onOff(car.front_fog_lamp)} />
+            <CellSimple height="compact" title="Задние противотуманные фары" after={onOff(car.rear_fog_lamp)} />
+            <CellSimple height="compact" title="Левый поворотник" after={onOff(car.turn_left)} />
+            <CellSimple height="compact" title="Правый поворотник" after={onOff(car.turn_right)} />
+          </CellList>
+          <CellList mode="island">
+            <CellSimple height="compact" title="Переднее левое окно" after={windowPosition(car.windows?.driver)} />
+            <CellSimple height="compact" title="Переднее правое окно" after={windowPosition(car.windows?.passenger)} />
+            <CellSimple height="compact" title="Заднее левое окно" after={windowPosition(car.windows?.rear_left)} />
+            <CellSimple height="compact" title="Заднее правое окно" after={windowPosition(car.windows?.rear_right)} />
+          </CellList>
+          <Diagnostics car={car} />
           <div className="tyres">
-            <Tyre label="Переднее левое" value={car.tyres_kpa?.fl} />
-            <Tyre label="Переднее правое" value={car.tyres_kpa?.fr} />
-            <Tyre label="Заднее левое" value={car.tyres_kpa?.rl} />
-            <Tyre label="Заднее правое" value={car.tyres_kpa?.rr} />
+            <Tyre label="Переднее левое" value={car.tyres_kpa?.fl} warning={car.tyre_warnings?.fl} />
+            <Tyre label="Переднее правое" value={car.tyres_kpa?.fr} warning={car.tyre_warnings?.fr} />
+            <Tyre label="Заднее левое" value={car.tyres_kpa?.rl} warning={car.tyre_warnings?.rl} />
+            <Tyre label="Заднее правое" value={car.tyres_kpa?.rr} warning={car.tyre_warnings?.rr} />
           </div>
           <Button stretched variant="secondary" onClick={() => setDetails(false)}>
             Закрыть
@@ -940,7 +1101,7 @@ function Board({ lines }: { lines: string[] }) {
   );
 }
 
-type ToastItem = { id: number; ok: boolean; text: string; leaving: boolean };
+type ToastItem = { id: number; ok: boolean | null; text: string; leaving: boolean };
 
 function useToasts() {
   const [items, setItems] = useState<ToastItem[]>([]);
@@ -949,15 +1110,15 @@ function useToasts() {
   useEffect(() => () => {
     timers.current.forEach((id) => window.clearTimeout(id));
   }, []);
-  const push = useCallback((ok: boolean, text: string) => {
+  const push = useCallback((ok: boolean | null, text: string) => {
     const next = ++seq.current;
     setItems((list) => [{ id: next, ok, text, leaving: false }, ...list].slice(0, 4));
     timers.current.push(window.setTimeout(() => {
       setItems((list) => list.map((item) => (item.id === next ? { ...item, leaving: true } : item)));
-    }, 2800));
+    }, ok === null ? 7600 : 2800));
     timers.current.push(window.setTimeout(() => {
       setItems((list) => list.filter((item) => item.id !== next));
-    }, 3200));
+    }, ok === null ? 8000 : 3200));
   }, []);
   return [items, push] as const;
 }
@@ -968,8 +1129,8 @@ function ToastStack({ items }: { items: ToastItem[] }) {
     <div className="toasts" aria-live="polite">
       {items.map((item, index) => (
         <div key={item.id} className={item.leaving ? 'toast leaving' : 'toast'} style={{ ['--slot' as string]: index }}>
-          <span className={item.ok ? 'toast-mark ok' : 'toast-mark bad'} aria-hidden="true">
-            {item.ok ? (
+          <span className={item.ok === null ? 'toast-mark warning' : item.ok ? 'toast-mark ok' : 'toast-mark bad'} aria-hidden="true">
+            {item.ok === null ? '!' : item.ok ? (
               <svg viewBox="0 0 24 24"><path d="M6.5 12.5 10.2 16.2 17.5 8" /></svg>
             ) : (
               <svg viewBox="0 0 24 24"><path d="M8 8 16 16M16 8 8 16" /></svg>
@@ -1131,13 +1292,27 @@ function HoldButton({
   );
 }
 
-function Tyre({ label, value }: { label: string; value?: number | null }) {
+function Tyre({ label, value, warning }: { label: string; value?: number | null; warning?: number | null }) {
   return (
     <div className="tyre">
       <span>{label}</span>
       <b>{typeof value === 'number' ? `${(value / 100).toFixed(1)} бар` : '—'}</b>
+      <span>{typeof warning !== 'number' ? 'Предупреждение: нет данных' : warning === 0 ? 'Предупреждений нет' : `Предупреждение: код ${warning}`}</span>
     </div>
   );
+}
+
+function onOff(value: boolean | undefined) {
+  return value === undefined ? '—' : value ? 'Вкл' : 'Выкл';
+}
+
+function seatHeatCode(value: number | undefined) {
+  return value === undefined ? '—' : value === 0 ? 'Выкл' : `Код ${value}`;
+}
+
+function windowPosition(value: number | boolean | null | undefined) {
+  if (typeof value !== 'number' || value < 0 || value > 100) return '—';
+  return value === 0 ? 'Закрыто' : `Положение: ${value}`;
 }
 
 function flagState(value: boolean | undefined, on: string, off: string) {
@@ -1148,20 +1323,28 @@ function flagState(value: boolean | undefined, on: string, off: string) {
 
 function windowState(windows?: Sides) {
   const values = [windows?.driver, windows?.passenger, windows?.rear_left, windows?.rear_right];
-  const degrees = values.filter((value): value is number => typeof value === 'number');
+  const degrees = values.filter((value): value is number => typeof value === 'number' && value >= 0 && value <= 100);
   if (!windows || degrees.length === 0) return { text: 'нет данных', current: null as Side };
-  if (degrees.some((value) => value > 12)) return { text: 'открыты', current: 'open' as Side };
-  if (degrees.some((value) => value > 0)) return { text: 'щель', current: 'vent' as Side };
+  if (degrees.some((value) => value === 100)) return { text: 'открыты', current: 'open' as Side };
+  if (degrees.some((value) => value > 0)) return { text: 'приоткрыты', current: 'vent' as Side };
   return { text: 'закрыты', current: 'close' as Side };
 }
 
 function notices(car: Car) {
   const lines: string[] = [];
-  if (car.power_off === false) lines.push('Питание включено');
-  if (car.power_off === true) lines.push('Питание выключено');
+  const add = (text: string, ...keys: string[]) => {
+    const times = keys.map((key) => car.state_changed_at?.[key]).filter((value): value is string => Boolean(value) && Number.isFinite(Date.parse(value!)));
+    const latest = times.reduce((a, b) => Date.parse(a) > Date.parse(b) ? a : b, '');
+    const when = latest ? new Date(latest).toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' }) : '';
+    lines.push(when ? `${text} · ${when}` : text);
+  };
+  if (car.ignition_on === true) add('Зажигание включено', 'ignition_on');
+  if (car.ignition_on === false) add('Зажигание выключено', 'ignition_on');
+  if (car.power_off === false) add('Питание включено', 'power_off');
+  if (car.power_off === true && car.ignition_on !== false) add('Питание выключено', 'power_off');
   if (car.climate_on) {
     const set = shownSetpoint(car.climate_set);
-    lines.push(set != null ? `Климат включён, ${formatDegrees(set)}°` : 'Климат включён');
+    add(set != null ? `Климат включён, ${formatDegrees(set)}` : 'Климат включён', 'climate_on');
   }
   const doors: [keyof Sides, string][] = [
     ['driver', 'Открыта водительская дверь'],
@@ -1170,14 +1353,23 @@ function notices(car: Car) {
     ['rear_right', 'Открыта задняя правая дверь'],
   ];
   for (const [key, label] of doors) {
-    if (car.doors?.[key] === true) lines.push(label);
+    if (car.doors?.[key] === true) add(label, `doors.${key}`);
   }
-  if (car.trunk_open) lines.push('Багажник открыт');
-  if (car.hood_open) lines.push('Капот открыт');
-  if (car.high_beam) lines.push('Включён дальний свет');
-  else if (car.low_beam) lines.push('Включён ближний свет');
-  const glass = [car.windows?.driver, car.windows?.passenger, car.windows?.rear_left, car.windows?.rear_right];
-  if (glass.some((value) => typeof value === 'number' && value > 0)) lines.push('Окна открыты');
+  if (car.trunk_open) add('Багажник открыт', 'trunk_open');
+  if (car.hood_open) add('Капот открыт', 'hood_open');
+  if (car.high_beam) add('Включён дальний свет', 'high_beam');
+  else if (car.low_beam) add('Включён ближний свет', 'low_beam');
+  if (car.rear_defrost) add('Включён обогрев заднего стекла', 'rear_defrost');
+  const tyreLabels: [keyof Tyres, string][] = [['fl', 'переднее левое'], ['fr', 'переднее правое'], ['rl', 'заднее левое'], ['rr', 'заднее правое']];
+  for (const [key, label] of tyreLabels) {
+    const warning = car.tyre_warnings?.[key];
+    if (typeof warning === 'number' && warning !== 0) add(`Предупреждение шины: ${label}, код ${warning}`, `tyre_warnings.${key}`);
+  }
+  const openWindows = (['driver', 'passenger', 'rear_left', 'rear_right'] as const).filter((key) => {
+    const value = car.windows?.[key];
+    return typeof value === 'number' && value > 0 && value <= 100;
+  });
+  if (openWindows.length) add('Окна открыты или приоткрыты', ...openWindows.map((key) => `windows.${key}`));
   if (lines.length === 0) lines.push('Всё закрыто');
   return lines;
 }
@@ -1185,12 +1377,13 @@ function notices(car: Car) {
 function shownSetpoint(value: number | undefined) {
   if (typeof value !== 'number') return null;
   if (value >= 17.5 && value <= 32.5) return value;
-  if (value >= 175 && value <= 325 && value % 5 === 0) return value / 10;
   return null;
 }
 
 function formatDegrees(value: number) {
-  return Number.isInteger(value) ? String(value) : value.toFixed(1);
+  if (value === 17.5) return 'Lo';
+  if (value === 32.5) return 'Hi';
+  return `${Number.isInteger(value) ? String(value) : value.toFixed(1)}°`;
 }
 
 function roundHalf(value: number) {
@@ -1209,13 +1402,20 @@ function carName(car: Car) {
 
 function phaseLabel(car: Car) {
   if (car.phase === 'online') return 'На связи';
-  if (car.updated_at) {
-    const when = new Date(car.updated_at);
-    if (!Number.isNaN(when.getTime())) {
-      return when.toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
-    }
-  }
+  if (car.phase === 'stale') return 'Нет связи';
   return 'Ожидание';
+}
+
+function reportTime(updatedAt?: string) {
+  const when = updatedAt ? new Date(updatedAt) : null;
+  if (!when || Number.isNaN(when.getTime())) return 'Данных пока нет';
+  return `Последний отчёт: ${when.toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })}`;
+}
+
+function eventTime(receivedAt?: string) {
+  const when = receivedAt ? new Date(receivedAt) : null;
+  if (!when || Number.isNaN(when.getTime())) return 'Событий пока нет';
+  return `Событие получено: ${when.toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })}`;
 }
 
 function volts(value?: number) {
@@ -1225,7 +1425,7 @@ function volts(value?: number) {
 
 function tap(style: 'light' | 'medium') {
   try {
-    window.WebApp?.HapticFeedback?.impactOccurred(style);
+    webApp?.HapticFeedback?.impactOccurred(style);
   } catch {
     /* desktop and web have no haptics */
   }
@@ -1236,12 +1436,17 @@ const sampleCar: Car = {
   model: 'b216',
   online: true,
   phase: 'online',
+  updated_at: new Date(Date.now() - 2 * 60_000).toISOString(),
+  event_received_at: new Date(Date.now() - 5 * 60_000).toISOString(),
+  state_changed_at: Object.fromEntries(['ignition_on', 'power_off', 'climate_on', 'doors.driver', 'trunk_open', 'low_beam'].map((key) => [key, new Date(Date.now() - 10 * 60_000).toISOString()])),
   vin: 'LS4STAND0EMUL001',
   soc: 61,
   range_km: 240,
   odometer_km: 10,
   outside_c: 8,
   cabin_c: 22,
+  ignition_on: true,
+  shift_position: 7,
   climate_set: 23,
   climate_fan: 2,
   climate_on: true,

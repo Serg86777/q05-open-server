@@ -298,11 +298,12 @@ func (h *handlers) grantOK(user, device, grant string) bool {
 }
 
 func (h *handlers) signGrant(user, device string, until time.Time) string {
-	if !deviceOK(device) || h.d.MaxToken == "" {
+	key := h.grantKey(user)
+	if !deviceOK(device) || key == "" {
 		return ""
 	}
 	payload := user + "\n" + device + "\n" + strconv.FormatInt(until.Unix(), 10)
-	mac := hmac.New(sha256.New, []byte(h.d.MaxToken))
+	mac := hmac.New(sha256.New, []byte(key))
 	mac.Write([]byte(payload))
 	raw := payload + "\n" + hex.EncodeToString(mac.Sum(nil))
 	return base64.RawURLEncoding.EncodeToString([]byte(raw))
@@ -321,7 +322,11 @@ func (h *handlers) openGrant(grant string) (string, string, time.Time, bool) {
 	if err != nil {
 		return "", "", time.Time{}, false
 	}
-	mac := hmac.New(sha256.New, []byte(h.d.MaxToken))
+	key := h.grantKey(parts[0])
+	if key == "" {
+		return "", "", time.Time{}, false
+	}
+	mac := hmac.New(sha256.New, []byte(key))
 	mac.Write([]byte(parts[0] + "\n" + parts[1] + "\n" + parts[2]))
 	sum, err := hex.DecodeString(parts[3])
 	if err != nil || !hmac.Equal(sum, mac.Sum(nil)) {
@@ -371,4 +376,11 @@ func writeAppAuthErr(w http.ResponseWriter, err error) {
 		kind = "expired"
 	}
 	writeAppErr(w, kind)
+}
+
+func (h *handlers) grantKey(user string) string {
+	if strings.HasPrefix(user, "telegram:") {
+		return h.d.TelegramToken
+	}
+	return h.d.MaxToken
 }

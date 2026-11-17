@@ -64,7 +64,7 @@ func (p *PG) Commands(ctx context.Context, carID string, limit int) ([]CommandLo
 		limit = 50
 	}
 	rows, err := p.pool.Query(ctx, `
-		SELECT max_user_id, name, code, label, at
+		SELECT COALESCE(action_id, ''), max_user_id, name, code, label, at, status, COALESCE(updated_at, at), expected, finished, late
 		FROM command_log WHERE car_id = $1
 		ORDER BY at DESC LIMIT $2`, carID, limit)
 	if err != nil {
@@ -75,7 +75,7 @@ func (p *PG) Commands(ctx context.Context, carID string, limit int) ([]CommandLo
 	for rows.Next() {
 		var row CommandLog
 		row.CarID = carID
-		if err := rows.Scan(&row.UserID, &row.Name, &row.Code, &row.Label, &row.At); err != nil {
+		if err := rows.Scan(&row.ID, &row.UserID, &row.Name, &row.Code, &row.Label, &row.At, &row.Status, &row.UpdatedAt, &row.Expected, &row.Finished, &row.Late); err != nil {
 			return nil, err
 		}
 		out = append(out, row)

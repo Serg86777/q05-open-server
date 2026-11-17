@@ -63,8 +63,8 @@ func TestIssueSignsTheBoardsKey(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := Handler(Gate, ca, caKey)
-	rec := postIssue(t, h, Request{Board: Gate, CSR: string(csr), Use: "client"})
+	h := Handler("test-gate", ca, caKey)
+	rec := postIssue(t, h, Request{Board: "test-gate", CSR: string(csr), Use: "client"})
 	if rec.Code != 200 {
 		t.Fatalf("%d %s", rec.Code, rec.Body.String())
 	}
@@ -107,7 +107,7 @@ func TestIssueLinkCertificateUsesLocalAddresses(t *testing.T) {
 		t.Fatal(err)
 	}
 	csr := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE REQUEST", Bytes: der})
-	rec := postIssue(t, Handler(Gate, ca, caKey), Request{Board: Gate, CSR: string(csr), Use: "link"})
+	rec := postIssue(t, Handler("test-gate", ca, caKey), Request{Board: "test-gate", CSR: string(csr), Use: "link"})
 	if rec.Code != 200 {
 		t.Fatalf("%d %s", rec.Code, rec.Body.String())
 	}
@@ -133,8 +133,8 @@ func TestIssueLinkCertificateUsesLocalAddresses(t *testing.T) {
 
 func TestIssueRejectsAScanner(t *testing.T) {
 	ca, caKey := testCA(t)
-	h := Handler(Gate, ca, caKey)
-	for _, board := range []string{"", "scanner", Gate + "x"} {
+	h := Handler("test-gate", ca, caKey)
+	for _, board := range []string{"", "scanner", "test-gatex"} {
 		rec := postIssue(t, h, Request{Board: board, CSR: "nope", Use: "client"})
 		if rec.Code != http.StatusNotFound {
 			t.Fatalf("board %q -> %d", board, rec.Code)

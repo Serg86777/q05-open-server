@@ -6,12 +6,12 @@
 
 | кнопка | команда | тело |
 | --- | --- | --- |
-| открыть окна | `OpenWindow` | `openWindDeg` 100. Голова берёт только это поле: 98 и выше — открыть до конца, 5–12 — щель, 13–97 пишет `invalid` |
+| открыть окна | `OpenWindow` | `openWindDeg` 11. Ранее зафиксировано: 98 и выше — открыть до конца, 5–12 — щель, 13–97 пишет `invalid` |
 | проветрить | `WindowSlit` | без параметров. Та же щель, что `OpenWindow` с `openWindDeg` 5–12 |
 | закрыть окна | `CloseWindow` | без параметров |
 | открыть двери | `UnlockDoor` | без параметров. Это имя исполнителя, не `DoorLockControl` |
 | погудеть | `RemoteSearchCar` | `echoHornTimes` 1 и `doubleTwinkleTimes` 1, один гудок и одна вспышка |
-| климат 23° | `OpenAir`, сервис `AC_Service` | `airRunTime` 10, `airOption` 0, `airTemperature` 230, `airWind` 1, `frontDefrostStatus` 0, `airPurifierOpenOrClose` 0. Голова умножает температуру на 0.1. `airPurifierOpenOrClose` в таблице перевода записан константой 0 |
+| климат 23° | `OpenAir`, сервис `AC_Service` | `airRunTime` 10, `airOption` 0, `airTemperature` 230, `airWind` 1, `frontDefrostStatus` 0, `airPurifierOpenOrClose` 0. Температура передаётся в десятых градуса. `airPurifierOpenOrClose` в таблице перевода записан константой 0 |
 | выключить климат | `CloseAir` | без параметров |
 | открыть / закрыть багажник | `OpenTrunk` / `CloseTrunk` | без параметров. Живой отказ — код 1032, пока питание не OFF |
 
@@ -54,7 +54,7 @@
 | `QueryVehicleInfo` | BDC_Service | запрос состояния, параметров нет |
 | `RemoteSearchCar` | BDC_Service | `echoHornTimes`, `doubleTwinkleTimes`. Кнопка шлёт по 1 |
 | `DoorLockControl` | BDC_Service | две записи, `driverDoorLockStatus` 1 и 0 |
-| `OpenAir` | AC_Service | `airRunTime`, `airOption`, `airTemperature`, `airWind`, `frontDefrostStatus`, `airPurifierOpenOrClose`. Кнопка шлёт 10, 0, 230, 1, 0, 0. 230 — это 23.0° |
+| `OpenAir` | AC_Service | `airRunTime`, `airOption`, `airTemperature`, `airWind`, `frontDefrostStatus`, `airPurifierOpenOrClose`. Кнопка 23 °C шлёт 10, 0, 230, 1, 0, 0. |
 | `CloseAir` | AC_Service | без параметров |
 | `OpenClosePurifier` | BDC_Service | `airPurifierStatus`, `airRunTime` |
 | `OpenWindow` | BDC_Service | `openWindDeg`. 100 — открыть до конца. 5–12 — щель. 13–97 голова не исполняет |
@@ -67,7 +67,9 @@
 | `OpenTrunk` | BDC_Service | открыть багажник, отдельных параметров в строках нет |
 | `CloseTrunk` | BDC_Service | закрыть багажник, отдельных параметров в строках нет |
 | `ControlPTSCmd` | BDC_Service | то же действие в TLV, `tBOXRemoteTrunk` 2 и 1, направление не подписано; на MQTT не слать |
-| `ReserveOpenAir` | BDC_Service | `orderStartTime`, `repetitionCycle`, `strategyID`, `opration` 2, `airTemperature` в десятых, `airRunTime`, `airMode` 1, `airOption` 1 |
+| `ReserveOpenAir` | BDC_Service | `bookingACTactics` — JSON-строка с массивом из одного расписания; изменённое расписание отправляется отдельной командой; поля `orderStartTime`, `repetitionCycle`, `strategyID`, `opration` 2, `status`, `airTemperature` в десятых, `airRunTime`, `airMode`, `airOption`, `airWind`, `airPurifierOpenOrClose` |
+
+Для `OpenAir` и `ReserveOpenAir` передаётся `выбранная температура × 10`; Hi представляется как 32,5 °C и передаётся как 325. Кодирование Hi требует проверки на автомобиле. Способ отправки Lo не подтверждён, поэтому он недоступен в командах.
 | `ReserveCharge` | BDC_Service | заряд, окно времени, повтор, `taskId` |
 | `CancelReserve` | BDC_Service | `function`, `taskId` |
 | `SeatHeating` | BDC_Service | `SeatStatus` 1 подогрев, 2 вентиляция. `lfSeatStatus` и `rfSeatStatus`: 0 выкл, 1–3 ступень. Другой `SeatStatus` голова отвергает кодом 1000 |
