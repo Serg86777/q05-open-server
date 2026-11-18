@@ -19,6 +19,7 @@ type Memory struct {
 	cmds            []CommandLog
 	sends           []CommandSend
 	commandBarriers map[string]bool
+	holds           map[string]Hold
 	track           []TrackPoint
 	power           []chargeRow
 }

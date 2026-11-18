@@ -67,6 +67,8 @@ type Car = {
   phase: 'online' | 'waiting' | 'stale';
   updated_at?: string;
   event_received_at?: string;
+  hold_until?: string;
+  hold_minutes?: number;
   state_changed_at?: Record<string, string>;
   vin?: string;
   soc?: number;
@@ -161,6 +163,7 @@ export function App() {
   const [cars, setCars] = useState<Car[]>([]);
   const [selected, setSelected] = useState('');
   const [details, setDetails] = useState(false);
+  const [holdBusy, setHoldBusy] = useState(false);
   const [mapOpen, setMapOpen] = useState(false);
   const [mapZoom, setMapZoom] = useState(17);
   const [draft, setDraft] = useState<number | null>(null);
@@ -445,6 +448,30 @@ export function App() {
   }, [phase, selected, askCar]);
 
   const car = cars.find((item) => item.car_id === selected) ?? cars[0];
+
+  const holdUntil = car?.hold_until;
+  const holding = Boolean(holdUntil && Date.parse(holdUntil) > Date.now());
+
+  async function changeHold(carID: string, minutes: number) {
+    if (preview || holdBusy) return;
+    setHoldBusy(true);
+    try {
+      const response = minutes === 0
+        ? await appFetch(`/app/api/hold?car_id=${encodeURIComponent(carID)}`, { method: 'DELETE' })
+        : await appFetch('/app/api/hold', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ car_id: carID, minutes }),
+          });
+      if (!response.ok) throw new Error('hold request failed');
+      const until = minutes === 0 ? undefined : (await response.json() as { hold_until?: string }).hold_until;
+      setCars((current) => current.map((item) => item.car_id === carID ? { ...item, hold_minutes: minutes, hold_until: until } : item));
+    } catch {
+      pushToast(false, 'Не удалось сохранить настройку удержания');
+    } finally {
+      setHoldBusy(false);
+    }
+  }
 
   async function send(
     command: Command,
@@ -909,6 +936,22 @@ export function App() {
         <div className="sheet-back" onPointerDown={(event) => event.target === event.currentTarget && setDetails(false)}>
         <div className="sheet details" role="dialog" aria-label="Состояние" onPointerDown={(event) => event.stopPropagation()}>
           <Typography.Text variant="title">Состояние</Typography.Text>
+          <label className="hold-duration">
+            Автоудержание связи
+            <select
+              value={car.hold_minutes ?? 0}
+              disabled={holdBusy || preview}
+              onChange={(event) => void changeHold(car.car_id, Number(event.target.value))}
+            >
+              <option value={0}>Выключено</option>
+              {[...new Set([5, 15, 30, 60, car.hold_minutes || 15])].sort((a, b) => a - b).map((minutes) => (
+                <option key={minutes} value={minutes}>{minutes} мин</option>
+              ))}
+            </select>
+          </label>
+          {holding && holdUntil && (
+            <CellSimple title="Удержание активно" after={`До ${new Date(holdUntil).toLocaleTimeString('ru', { hour: '2-digit', minute: '2-digit' })}`} />
+          )}
           <CellList mode="island">
             <CellSimple height="compact" title="Малая батарея" subtitle="бортовая сеть" after={volts(car.aux_v)} />
             <CellSimple height="compact" title="Тяговая батарея" after={volts(car.pack_v)} />

@@ -1267,6 +1267,23 @@ button:disabled {
   overflow: auto;
 }
 
+.hold-duration {
+  align-items: center;
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.hold-duration select {
+  background: var(--background-secondary);
+  border: 1px solid currentColor;
+  border-radius: 10px;
+  color: inherit;
+  font: inherit;
+  min-height: 40px;
+  padding: 0 10px;
+}
+
 .map-screen {
   background: var(--background-secondary);
   inset: 0;

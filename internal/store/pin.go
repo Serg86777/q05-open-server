@@ -56,6 +56,9 @@ func (m *Memory) Release(_ context.Context, maxUserID, carID string) error {
 		return ErrBadCode
 	}
 	delete(m.binds, user+"\x00"+carID)
+	if m.holds[carID].User == user {
+		delete(m.holds, carID)
+	}
 	return nil
 }
 

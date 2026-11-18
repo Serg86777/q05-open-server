@@ -20,3 +20,20 @@ func TestChargeSample(t *testing.T) {
 		t.Fatal(door.Charging)
 	}
 }
+
+func TestChargeMinutesLimit(t *testing.T) {
+	for _, tc := range []struct {
+		minutes float64
+		valid   bool
+	}{
+		{720, true},
+		{1440, true},
+		{1441, false},
+		{8191, false},
+	} {
+		_, valid := chargeMinutes(map[string]any{"chargDeltMins": tc.minutes})
+		if valid != tc.valid {
+			t.Errorf("chargeMinutes(%v): valid = %v, want %v", tc.minutes, valid, tc.valid)
+		}
+	}
+}

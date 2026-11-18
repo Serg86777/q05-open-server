@@ -98,6 +98,15 @@ func (h *handlers) appCars(w http.ResponseWriter, r *http.Request) {
 	for _, row := range rows {
 		car := h.appCar(r.Context(), user, row)
 		carID, _ := row["car_id"].(string)
+		minutes, until, err := h.d.DB.HoldSettings(r.Context(), carID, time.Now())
+		if err != nil {
+			writeStoreErr(w, err)
+			return
+		}
+		car["hold_minutes"] = minutes
+		if !until.IsZero() {
+			car["hold_until"] = until
+		}
 		actions, err := h.d.DB.Commands(r.Context(), carID, 50)
 		if err != nil {
 			writeStoreErr(w, err)

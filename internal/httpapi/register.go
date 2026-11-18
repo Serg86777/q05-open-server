@@ -18,6 +18,8 @@ func Register(mux *http.ServeMux, d Deps) {
 	mux.HandleFunc("POST /app/auth", h.appAuth)
 	mux.HandleFunc("GET /app/api/cars", h.appCars)
 	mux.HandleFunc("POST /app/api/refresh", h.appRefresh)
+	mux.HandleFunc("POST /app/api/hold", h.appHold)
+	mux.HandleFunc("DELETE /app/api/hold", h.appHold)
 	mux.HandleFunc("GET /app/api/account", h.appAccount)
 	mux.HandleFunc("POST /app/api/account/unlock", h.appUnlock)
 	mux.HandleFunc("POST /app/api/account/pin", h.appSetPin)

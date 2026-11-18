@@ -118,7 +118,7 @@ func chargePower(params map[string]any) (float64, bool) {
 
 func chargeMinutes(params map[string]any) (int, bool) {
 	mins, ok := number(params, "chargDeltMins")
-	if !ok || mins < 1 || mins > 720 {
+	if !ok || mins < 1 || mins > 1440 {
 		return 0, false
 	}
 	return int(mins), true
