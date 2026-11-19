@@ -1,3 +1,7 @@
+@layer theme, base, components, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities);
+
 html,
 body,
 #root {
@@ -55,27 +59,15 @@ html.overlay-lock .shell {
 }
 
 .shell {
-  box-sizing: border-box;
-  margin: 0 auto;
-  max-width: 480px;
-  min-height: 100dvh;
-  overflow-x: clip;
-  padding: 12px 16px calc(20px + env(safe-area-inset-bottom));
-  width: 100%;
+  --card-border: color-mix(in srgb, var(--background-card) 67%, light-dark(black, white));
 }
 
-.screen {
-  animation: rise 0.35s ease;
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  max-width: 100%;
-  min-width: 0;
+.shell :is(.car-card, .map-card, .ticker, .block) {
+  border: 1px solid var(--card-border);
 }
 
-.screen > * {
-  max-width: 100%;
-  min-width: 0;
+.shell :is(.round, .stepper button, .chips button, .chip, .seat-btn, .status-pair button, .holdable):not(.on, .is-current) {
+  box-shadow: inset 0 0 0 1px var(--card-border);
 }
 
 .who {
@@ -92,21 +84,6 @@ html.overlay-lock .shell {
   font: inherit;
   margin-left: 10px;
   padding: 0;
-}
-
-.split {
-  display: grid;
-  gap: 10px;
-  grid-template-columns: minmax(0, 3fr) minmax(0, 2fr);
-  max-width: 100%;
-  min-width: 0;
-  overflow: hidden;
-  width: 100%;
-}
-
-.split > * {
-  max-width: 100%;
-  min-width: 0;
 }
 
 .car-card,
@@ -829,15 +806,6 @@ html.overlay-lock .shell {
   white-space: nowrap;
 }
 
-.trio {
-  display: grid;
-  gap: 8px;
-  grid-auto-columns: minmax(0, 1fr);
-  grid-auto-flow: column;
-  max-width: 100%;
-  min-width: 0;
-}
-
 .block {
   background: var(--background-card);
   border-radius: 20px;
@@ -848,44 +816,6 @@ html.overlay-lock .shell {
   max-width: 100%;
   min-width: 0;
   padding: 14px;
-}
-
-.block.compact {
-  gap: 8px;
-  padding: 10px 8px;
-}
-
-.block.compact .block-head {
-  align-items: flex-start;
-  flex-direction: column;
-  gap: 2px;
-}
-
-.block.compact .block-head > :last-child {
-  max-width: 100%;
-  overflow: hidden;
-  text-align: left;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.block.compact .status-pair {
-  gap: 6px;
-  grid-template-columns: minmax(0, 1fr);
-}
-
-.block.compact .face {
-  font-size: 13px;
-}
-
-.block.compact .face small {
-  font-size: 10px;
-}
-
-.block.compact .status-pair button {
-  height: auto;
-  min-height: 40px;
-  padding: 8px 4px;
 }
 
 .block-head {
@@ -929,7 +859,7 @@ html.overlay-lock .shell {
 }
 
 .holdable::before {
-  background: color-mix(in srgb, var(--text-themed) 38%, var(--MaxUi-Button_background));
+  background: color-mix(in srgb, var(--text-themed) 38%, var(--MaxUi-Button_background, var(--background-card)));
   bottom: 0;
   content: "";
   left: 0;
@@ -1016,11 +946,17 @@ html.overlay-lock .shell {
 
 .air-line {
   align-items: center;
-  display: flex;
-  flex-wrap: wrap;
+  box-sizing: border-box;
+  display: grid;
   gap: 12px;
-  justify-content: space-between;
+  grid-template-columns: auto minmax(0, 1fr);
   min-width: 0;
+  width: 100%;
+}
+
+.air-line > :last-child {
+  justify-self: end;
+  max-width: 100%;
 }
 
 .air-line > span {
@@ -1056,10 +992,17 @@ button.plan-open {
   appearance: none;
   background: transparent;
   border: 0;
+  border-radius: 8px;
   color: inherit;
   cursor: pointer;
   font: inherit;
-  width: 100%;
+  outline-offset: 4px;
+  padding: 0;
+  text-align: left;
+}
+
+button.plan-open:focus-visible {
+  outline: 2px solid var(--text-themed);
 }
 
 button.plan-open b {

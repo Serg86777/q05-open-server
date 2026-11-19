@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode, type TransitionEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type PointerEvent, type ReactNode, type TransitionEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { Button, CellList, CellSimple, Flex, Panel, Spinner, Typography } from '@maxhub/max-ui';
 import { PlaceMap } from './map';
@@ -173,7 +173,6 @@ export function App() {
   const [fan, setFan] = useState<number | null>(null);
   const [minutes, setMinutes] = useState(10);
   const [defrost, setDefrost] = useState<boolean | null>(null);
-  const [purifier, setPurifier] = useState(false);
   const [schedule, setSchedule] = useState(false);
   const [seatDraft, setSeatDraft] = useState<SeatLevels | null>(null);
   const [sending, setSending] = useState(false);
@@ -533,7 +532,6 @@ export function App() {
     }
   }
 
-  const openWindow = car && find(car, 'OpenWindow');
   const ventWindow = car && find(car, 'WindowSlit');
   const closeWindow = car && find(car, 'CloseWindow');
   const search = car && find(car, 'RemoteSearchCar');
@@ -548,8 +546,9 @@ export function App() {
   const fanLevel = fan ?? (typeof car?.climate_fan === 'number' ? car.climate_fan : 1);
   const defrostOn = defrost ?? Boolean(car?.defrost);
   const glass = windowState(car?.windows);
-  const trunk = flagState(car?.trunk_open, 'открыт', 'закрыт');
-  const lockSide: Side = car?.locked === true ? 'close' : car?.locked === false ? 'open' : null;
+  const unlockNext = car?.locked === true;
+  const openTrunkNext = car?.trunk_open === false;
+  const ventNext = glass === 'close';
   const climate = flagState(car?.climate_on, 'включён', 'выключен');
   const outsideTemp = car?.outside_c === 25 && car.ignition_on !== true ? undefined : car?.outside_c;
   const point = typeof car?.lat === 'number' && typeof car?.lng === 'number';
@@ -582,8 +581,8 @@ export function App() {
     if (seatDraft && sameSeats(seatDraft, reportedSeats)) setSeatDraft(null);
   }, [seatDraft, reportedSeats]);
 
-  function airBody(celsius: number, nextFan = fanLevel, nextDefrost = defrostOn, nextPurifier = purifier, nextMinutes = minutes) {
-    return { celsius, fan: nextFan, minutes: nextMinutes, defrost: nextDefrost, purifier: nextPurifier };
+  function airBody(celsius: number): AirSettings {
+    return { celsius, fan: fanLevel, minutes, defrost: defrostOn, purifier: false };
   }
 
   function cancelClimate() {
@@ -632,11 +631,6 @@ export function App() {
     if (car?.climate_on && airOn && !sending) queueClimate({ defrost: next });
   }
 
-  function applyPurifier(next: boolean) {
-    setPurifier(next);
-    if (car?.climate_on && airOn && !sending) queueClimate({ purifier: next });
-  }
-
   function applySeats(next: SeatLevels, label: string, mode: 'heat' | 'vent') {
     if (car?.climate_on !== true || sending) return;
     setSeatDraft(next);
@@ -671,7 +665,7 @@ export function App() {
   }
 
   return (
-    <Panel mode="secondary" className="shell">
+    <Panel mode="secondary" className="shell box-border mx-auto min-h-dvh w-full max-w-[480px] overflow-x-clip px-4 pt-3 pb-[calc(20px+env(safe-area-inset-bottom))]">
       {phase === 'loading' && (
         <Flex justify="center">
           <Spinner size={24} appearance="themed" />
@@ -690,7 +684,7 @@ export function App() {
         <LockGate name={name || 'Павел'} id={userID || '42'} lockFor={lockFor} onSubmit={submitPin} />
       )}
       {phase === 'ready' && cars.length === 0 && (
-        <div className="screen">
+        <div className="flex min-w-0 max-w-full animate-[rise_0.35s_ease] flex-col gap-3 *:min-w-0 *:max-w-full">
           <header className="who">
             <div className="who-row">
               <button type="button" className="menu-btn" aria-label="Меню" onClick={() => setMenuOpen(true)} />
@@ -708,7 +702,7 @@ export function App() {
         </div>
       )}
       {phase === 'ready' && car && (
-        <div className="screen">
+        <div className="flex min-w-0 max-w-full animate-[rise_0.35s_ease] flex-col gap-3 *:min-w-0 *:max-w-full">
           <header className="who">
             <div className="who-row">
               <button type="button" className="menu-btn" aria-label="Меню" onClick={() => setMenuOpen(true)} />
@@ -721,7 +715,7 @@ export function App() {
             </div>
           </header>
 
-          <div className="split">
+          <div className="grid w-full min-w-0 max-w-full grid-cols-[minmax(0,3fr)_minmax(0,2fr)] gap-2.5 overflow-hidden *:min-w-0 *:max-w-full">
             <button type="button" className="car-card" onClick={() => setDetails(true)}>
               <div className="car-top">
                 <strong className="model">{carName(car)}</strong>
@@ -748,9 +742,9 @@ export function App() {
               )}
               <p className="car-meta">
                 {typeof car.range_km === 'number' && <span>{Math.round(car.range_km)} км</span>}
-                {car.vin && <span>VIN {car.vin}</span>}
+                {car.vin && <span className="ml-auto text-right">VIN {car.vin}</span>}
               </p>
-              <span className="car-times">
+              <span className="car-times justify-between self-stretch">
                 <CarTimestamp kind="report" value={car.updated_at} />
                 <CarTimestamp kind="event" value={car.event_received_at} />
               </span>
@@ -777,76 +771,39 @@ export function App() {
 
           <Board lines={notices(car)} />
 
-          {(unlock || lock || openTrunk || closeTrunk || openWindow || ventWindow || closeWindow) && (
-            <div className="trio">
+          {(unlock || lock || openTrunk || closeTrunk || ventWindow || closeWindow) && (
+            <div className="grid min-w-0 auto-cols-fr grid-flow-col gap-2">
               {(unlock || lock) && (
-                <section className="block compact">
-                  <div className="block-head">
-                    <Typography.Text variant="body-strong">Замок</Typography.Text>
-                  </div>
-                  <StatusPair
-                    openLabel="Открыть"
-                    closeLabel="Закрыть"
-                    current={lockSide}
-                    disabled={controlsDisabled}
-                    onOpen={unlock ? () => void send(unlock) : undefined}
-                    onClose={lock ? () => void send(lock) : undefined}
-                  />
-                </section>
+                <AccessButton
+                  label="Замок"
+                  icon={unlockNext ? 'lock' : car?.locked === false ? 'unlock' : 'unknown'}
+                  action={unlockNext ? 'Открыть' : 'Закрыть'}
+                  command={unlockNext ? unlock : lock}
+                  disabled={controlsDisabled}
+                  onCommand={send}
+                />
               )}
               {(openTrunk || closeTrunk) && (
-                <section className="block compact">
-                  <div className="block-head">
-                    <Typography.Text variant="body-strong">Багажник</Typography.Text>
-                  </div>
-                  <StatusPair
-                    openLabel="Открыть"
-                    closeLabel="Закрыть"
-                    current={trunk.current}
-                    disabled={controlsDisabled}
-                    onOpen={openTrunk ? () => void send(openTrunk) : undefined}
-                    onClose={closeTrunk ? () => void send(closeTrunk) : undefined}
-                  />
-                </section>
+                <AccessButton
+                  label="Багажник"
+                  icon={openTrunkNext ? 'trunk' : car?.trunk_open === true ? 'trunk-open' : 'unknown'}
+                  action={openTrunkNext ? 'Открыть' : 'Закрыть'}
+                  command={openTrunkNext ? openTrunk : closeTrunk}
+                  disabled={controlsDisabled}
+                  onCommand={send}
+                  hold
+                />
               )}
-              {(openWindow || ventWindow || closeWindow) && (
-                <section className="block compact">
-                  <div className="block-head">
-                    <Typography.Text variant="body-strong">Окна</Typography.Text>
-                  </div>
-                  <div className="status-pair">
-                    {openWindow && (
-                      <PairButton
-                        hold
-                        label="Открыть"
-                        state={glass.current === 'open' ? glass.text : ''}
-                        active={glass.current === 'open'}
-                        disabled={controlsDisabled}
-                        onPress={() => void send(openWindow)}
-                      />
-                    )}
-                    {ventWindow && (
-                      <PairButton
-                        hold
-                        label="Проветрить"
-                        state={glass.current === 'vent' ? glass.text : ''}
-                        active={glass.current === 'vent'}
-                        disabled={controlsDisabled}
-                        onPress={() => void send(ventWindow)}
-                      />
-                    )}
-                    {closeWindow && (
-                      <PairButton
-                        hold
-                        label="Закрыть"
-                        state={glass.current === 'close' ? glass.text : ''}
-                        active={glass.current === 'close'}
-                        disabled={controlsDisabled}
-                        onPress={() => void send(closeWindow)}
-                      />
-                    )}
-                  </div>
-                </section>
+              {(ventWindow || closeWindow) && (
+                <AccessButton
+                  label="Окна"
+                  icon={glass === 'vent' ? 'windows-vent' : glass === 'open' ? 'windows-open' : ventNext ? 'windows' : 'unknown'}
+                  action={ventNext ? 'Проветрить' : 'Закрыть'}
+                  command={ventNext ? ventWindow : closeWindow}
+                  disabled={controlsDisabled}
+                  onCommand={send}
+                  hold
+                />
               )}
             </div>
           )}
@@ -896,7 +853,7 @@ export function App() {
               </div>
               <div className="air-line">
                 <span>Обдув</span>
-                <div className="stepper">
+                <div className="stepper items-center">
                   <button type="button" aria-label="Слабее" disabled={controlsDisabled || fanLevel <= 1} onClick={() => applyFan(fanLevel - 1)}>
                     −
                   </button>
@@ -920,12 +877,6 @@ export function App() {
                 <span>Стекло</span>
                 <button type="button" className={defrostOn ? 'chip on' : 'chip'} disabled={controlsDisabled} onClick={() => applyDefrost(!defrostOn)}>
                   {defrostOn ? 'обогрев' : 'выкл'}
-                </button>
-              </div>
-              <div className="air-line">
-                <span>Очиститель</span>
-                <button type="button" className={purifier ? 'chip on' : 'chip'} disabled={controlsDisabled} onClick={() => applyPurifier(!purifier)}>
-                  {purifier ? 'вкл' : 'выкл'}
                 </button>
               </div>
               <button type="button" className="air-line plan-open" disabled={controlsDisabled} onClick={() => { setSchedule(true); tap('light'); }}>
@@ -1219,6 +1170,63 @@ function ToastStack({ items }: { items: ToastItem[] }) {
   );
 }
 
+const accessIcons = {
+  lock: 'M7 10V7a5 5 0 0 1 10 0v3 M6 10h12a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1 M12 14v2',
+  unlock: 'M7 10V7a5 5 0 0 1 9.6-2 M6 10h12a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1 M12 14v2',
+  trunk: 'M3 17v-5l3-5h12l3 5v5H3Zm0 0v2m18-2v2M3 12h18M7 15h2m6 0h2',
+  'trunk-open': 'M3 17v-5h18v5H3Zm0 0v2m18-2v2M3 12l3-5 12-4M7 15h2m6 0h2',
+  windows: 'M3 18l2-7 6-5h9a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H3Z',
+  'windows-vent': 'M3 18l2-7 6-5h9a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H3Zm3-7h15',
+  'windows-open': 'M3 18l2-7 6-5h9a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H3Zm1-3h17',
+  unknown: 'M9 8a3 3 0 1 1 5 2.3c-1.3 1-2 1.7-2 3.7m0 4h.01',
+};
+
+function AccessButton({
+  label,
+  icon,
+  action,
+  command,
+  disabled,
+  onCommand,
+  hold = false,
+}: {
+  label: string;
+  icon: keyof typeof accessIcons;
+  action: string;
+  command?: Command;
+  disabled: boolean;
+  onCommand: (command: Command) => Promise<boolean>;
+  hold?: boolean;
+}) {
+  const className = 'relative isolate flex min-h-32 min-w-0 flex-col items-center justify-center gap-1 overflow-hidden rounded-[20px] border border-solid border-(--card-border) bg-(--background-card) px-1.5 py-3 font-[inherit] text-(--text-primary) focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-(--text-themed) enabled:cursor-pointer';
+  const actionText = command ? action : 'Недоступно';
+  const description = `${label}. ${actionText}.${hold && command ? ' Удерживайте кнопку.' : ''}`;
+  const face = (
+    <span className="relative z-10 flex flex-col items-center gap-1 leading-tight">
+      <svg className="mb-1 size-6 text-(--text-themed)" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d={accessIcons[icon]} />
+      </svg>
+      <span className="text-sm font-semibold">{label}</span>
+      <span className="mt-1 text-xs font-semibold text-(--text-themed)">{actionText}</span>
+    </span>
+  );
+  const onPress = () => { if (command) void onCommand(command); };
+  const inactive = disabled || !command;
+
+  if (hold) {
+    return (
+      <HoldButton key={command?.code} className={className} label={description} disabled={inactive} onHold={onPress}>
+        {face}
+      </HoldButton>
+    );
+  }
+  return (
+    <button type="button" className={className} aria-label={description} disabled={inactive} onClick={onPress}>
+      {face}
+    </button>
+  );
+}
+
 function StatusPair({
   openLabel,
   closeLabel,
@@ -1226,7 +1234,6 @@ function StatusPair({
   closeState = '',
   current,
   disabled,
-  hold,
   onOpen,
   onClose,
 }: {
@@ -1236,7 +1243,6 @@ function StatusPair({
   closeState?: string;
   current: Side;
   disabled: boolean;
-  hold?: boolean;
   onOpen?: () => void;
   onClose?: () => void;
 }) {
@@ -1247,7 +1253,6 @@ function StatusPair({
         state={current === 'open' ? openState : ''}
         active={current === 'open'}
         disabled={disabled || !onOpen}
-        hold={hold}
         onPress={onOpen}
       />
       <PairButton
@@ -1255,7 +1260,6 @@ function StatusPair({
         state={current === 'close' ? closeState : ''}
         active={current === 'close'}
         disabled={disabled || !onClose}
-        hold={hold}
         onPress={onClose}
       />
     </div>
@@ -1267,14 +1271,12 @@ function PairButton({
   state,
   active,
   disabled,
-  hold,
   onPress,
 }: {
   label: string;
   state: string;
   active: boolean;
   disabled: boolean;
-  hold?: boolean;
   onPress?: () => void;
 }) {
   const face = (
@@ -1283,29 +1285,18 @@ function PairButton({
       {state ? <small>{state}</small> : null}
     </span>
   );
-  if (!hold) {
-    return (
-      <Button
-        stretched
-        size="medium"
-        variant="secondary"
-        className={active ? 'is-current' : undefined}
-        aria-pressed={active}
-        disabled={disabled}
-        onClick={onPress}
-      >
-        {face}
-      </Button>
-    );
-  }
   return (
-    <HoldButton
+    <Button
+      stretched
+      size="medium"
+      variant="secondary"
+      className={active ? 'is-current' : undefined}
+      aria-pressed={active}
       disabled={disabled}
-      pressed={active}
-      onHold={onPress ?? (() => undefined)}
+      onClick={onPress}
     >
       {face}
-    </HoldButton>
+    </Button>
   );
 }
 
@@ -1314,11 +1305,15 @@ function HoldButton({
   pressed,
   onHold,
   children,
+  className,
+  label,
 }: {
   disabled: boolean;
   pressed?: boolean;
   onHold: () => void;
   children: ReactNode;
+  className?: string;
+  label?: string;
 }) {
   const timer = useRef<number | null>(null);
   const [armed, setArmed] = useState(false);
@@ -1333,12 +1328,17 @@ function HoldButton({
 
   function start(event: PointerEvent<HTMLButtonElement>) {
     if (disabled) return;
-    stop();
+    if (event.button !== 0) return;
     try {
       event.currentTarget.setPointerCapture(event.pointerId);
     } catch {
       /* the timer still covers the hold when capture is unavailable */
     }
+    arm();
+  }
+
+  function arm() {
+    if (timer.current !== null) return;
     setArmed(true);
     timer.current = window.setTimeout(() => {
       timer.current = null;
@@ -1348,23 +1348,30 @@ function HoldButton({
     }, 1000);
   }
 
-  return (
-    <Button
-      stretched
-      size="medium"
-      variant="secondary"
-      className={pressed ? `is-current holdable${armed ? ' arming' : ''}` : `holdable${armed ? ' arming' : ''}`}
-      aria-pressed={pressed}
-      disabled={disabled}
-      onPointerDown={start}
-      onPointerUp={stop}
-      onPointerCancel={stop}
-      onContextMenu={(event) => event.preventDefault()}
-      onClick={(event) => event.preventDefault()}
-    >
-      {children}
-    </Button>
-  );
+  const props: ButtonHTMLAttributes<HTMLButtonElement> = {
+    className: [className, pressed && 'is-current', 'holdable', armed && 'arming'].filter(Boolean).join(' '),
+    'aria-label': label,
+    'aria-pressed': pressed,
+    disabled,
+    onPointerDown: start,
+    onPointerUp: stop,
+    onPointerCancel: stop,
+    onLostPointerCapture: stop,
+    onBlur: stop,
+    onKeyDown: (event) => {
+      if (event.key !== ' ' && event.key !== 'Enter') return;
+      event.preventDefault();
+      if (!event.repeat && !disabled) arm();
+    },
+    onKeyUp: (event) => {
+      if (event.key === ' ' || event.key === 'Enter') stop();
+    },
+    onContextMenu: (event) => event.preventDefault(),
+    onClick: (event) => event.preventDefault(),
+  };
+
+  if (className) return <button type="button" {...props}>{children}</button>;
+  return <Button stretched size="medium" variant="secondary" {...props}>{children}</Button>;
 }
 
 function Tyre({ label, value, warning }: { label: string; value?: number | null; warning?: number | null }) {
@@ -1396,13 +1403,13 @@ function flagState(value: boolean | undefined, on: string, off: string) {
   return { text: 'нет данных', current: null as Side };
 }
 
-function windowState(windows?: Sides) {
+function windowState(windows?: Sides): Side {
   const values = [windows?.driver, windows?.passenger, windows?.rear_left, windows?.rear_right];
   const degrees = values.filter((value): value is number => typeof value === 'number' && value >= 0 && value <= 100);
-  if (!windows || degrees.length === 0) return { text: 'нет данных', current: null as Side };
-  if (degrees.some((value) => value === 100)) return { text: 'открыты', current: 'open' as Side };
-  if (degrees.some((value) => value > 0)) return { text: 'приоткрыты', current: 'vent' as Side };
-  return { text: 'закрыты', current: 'close' as Side };
+  if (degrees.length === 0) return null;
+  if (degrees.some((value) => value === 100)) return 'open';
+  if (degrees.some((value) => value > 0)) return 'vent';
+  return 'close';
 }
 
 function notices(car: Car) {
@@ -1550,7 +1557,6 @@ const sampleCar: Car = {
   windows: { driver: 0, passenger: 0, rear_left: 0, rear_right: 0 },
   tyres_kpa: { fl: 211, fr: 216, rl: 211, rr: 211 },
   commands: [
-    { code: 'OpenWindow', label: 'Открыть окна' },
     { code: 'WindowSlit', label: 'Проветрить окна' },
     { code: 'CloseWindow', label: 'Закрыть окна' },
     { code: 'UnlockDoor', label: 'Открыть двери' },
