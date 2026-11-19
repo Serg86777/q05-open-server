@@ -248,11 +248,12 @@ func (h *handlers) appCommand(w http.ResponseWriter, r *http.Request) {
 			Mode      string `json:"mode"`
 		} `json:"seat"`
 		Reserve *struct {
-			ID      string  `json:"task_id"`
-			Time    string  `json:"time"`
-			Weeks   string  `json:"weeks"`
-			Celsius float64 `json:"celsius"`
-			Active  bool    `json:"active"`
+			ID       string  `json:"task_id"`
+			Time     string  `json:"time"`
+			TimeZone string  `json:"time_zone"`
+			Weeks    string  `json:"weeks"`
+			Celsius  float64 `json:"celsius"`
+			Active   bool    `json:"active"`
 		} `json:"reserve"`
 	}
 	if err := readJSON(r, &body); err != nil {
@@ -327,7 +328,7 @@ func (h *handlers) appCommand(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		params, err = vehicle.ReserveAir(vehicle.AirPlan{
-			ID: body.Reserve.ID, Time: body.Reserve.Time, Weeks: body.Reserve.Weeks,
+			ID: body.Reserve.ID, Time: body.Reserve.Time, TimeZone: body.Reserve.TimeZone, Weeks: body.Reserve.Weeks,
 			Celsius: body.Reserve.Celsius, Active: body.Reserve.Active,
 		})
 		label = "Расписание климата"

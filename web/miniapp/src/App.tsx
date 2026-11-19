@@ -478,7 +478,7 @@ export function App() {
     air?: AirSettings,
     extra?: {
       seat?: { left_heat: number; right_heat: number; left_vent: number; right_vent: number; mode: 'heat' | 'vent' };
-      reserve?: { task_id: string; time: string; weeks: string; celsius: number; active: boolean };
+      reserve?: { task_id: string; time: string; time_zone: string; weeks: string; celsius: number; active: boolean };
     },
   ) {
     if (!car || sendingRef.current) return false;
@@ -644,7 +644,14 @@ export function App() {
     void send(
       { code: 'ReserveOpenAir', label: 'Расписание климата' },
       undefined,
-      { reserve: { task_id: task.id, time: task.time, weeks: task.weeks, celsius: task.celsius, active: task.active } },
+      { reserve: {
+        task_id: task.id,
+        time: task.time,
+        time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+        weeks: task.weeks,
+        celsius: task.celsius,
+        active: task.active,
+      } },
     );
   }
 
