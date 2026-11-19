@@ -33,6 +33,7 @@ func b216Commands() []Command {
 		{Label: "Погудеть", Code: "RemoteSearchCar", Service: "BDC_Service", Params: map[string]any{"echoHornTimes": 1, "doubleTwinkleTimes": 1}},
 		{Label: "Климат 23°", Code: "OpenAir", Service: "AC_Service", Params: air},
 		{Label: "Выключить климат", Code: "CloseAir", Service: "AC_Service"},
+		{Label: "Обогрев заднего стекла", Code: "RearDefrostCtl", Service: "BDC_Service"},
 		{Label: "Открыть багажник", Code: "OpenTrunk", Wire: "ControlPTSCmd", Service: "BDC_Service", Params: map[string]any{"tBOXRemoteTrunk": 2}},
 		{Label: "Закрыть багажник", Code: "CloseTrunk", Wire: "ControlPTSCmd", Service: "BDC_Service", Params: map[string]any{"tBOXRemoteTrunk": 1}},
 		{Label: "Сиденья", Code: "SeatHeating", Service: "BDC_Service", Params: map[string]any{"SeatStatus": 1, "lfSeatStatus": 0, "rfSeatStatus": 0}},

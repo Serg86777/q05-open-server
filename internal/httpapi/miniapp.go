@@ -240,7 +240,9 @@ func (h *handlers) appCommand(w http.ResponseWriter, r *http.Request) {
 			Defrost  bool    `json:"defrost"`
 			Purifier bool    `json:"purifier"`
 		} `json:"air"`
-		Seat *struct {
+		RearDefrost        *bool `json:"rear_defrost"`
+		RearDefrostMinutes *int  `json:"rear_defrost_minutes"`
+		Seat               *struct {
 			LeftHeat  int    `json:"left_heat"`
 			RightHeat int    `json:"right_heat"`
 			LeftVent  int    `json:"left_vent"`
@@ -272,7 +274,7 @@ func (h *handlers) appCommand(w http.ResponseWriter, r *http.Request) {
 	params := cmd.Params
 	label := cmd.Label
 	var requests []vehicle.Request
-	switch body.Code {
+	switch cmd.Code {
 	case "OpenAir":
 		if body.Air == nil {
 			break
@@ -287,6 +289,24 @@ func (h *handlers) appCommand(w http.ResponseWriter, r *http.Request) {
 		if err == nil {
 			label = vehicle.AirPhrase(body.Air.Celsius)
 		}
+	case "RearDefrostCtl":
+		if body.RearDefrost == nil {
+			http.Error(w, "обогрев заднего стекла", http.StatusBadRequest)
+			return
+		}
+		openOrClose := 0
+		if *body.RearDefrost {
+			openOrClose = 1
+		}
+		minutes := 10
+		if body.RearDefrostMinutes != nil {
+			minutes = *body.RearDefrostMinutes
+		}
+		if minutes < 5 || minutes > 30 {
+			http.Error(w, "время обогрева должно быть от 5 до 30 минут", http.StatusBadRequest)
+			return
+		}
+		params = map[string]any{"openOrClose": openOrClose, "runtime": minutes}
 	case "SeatHeating":
 		if body.Seat == nil {
 			http.Error(w, "сиденья", http.StatusBadRequest)

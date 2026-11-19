@@ -66,7 +66,7 @@ html.overlay-lock .shell {
   border: 1px solid var(--card-border);
 }
 
-.shell :is(.round, .stepper button, .chips button, .chip, .seat-btn, .status-pair button, .holdable):not(.on, .is-current) {
+.shell :is(.round, .stepper button, .chips button, .chip, .seat-btn, .status-pair button, .climate .switch, .holdable):not(.on, .is-current) {
   box-shadow: inset 0 0 0 1px var(--card-border);
 }
 

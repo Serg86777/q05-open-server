@@ -491,6 +491,8 @@ export function App() {
     command: Command,
     air?: AirSettings,
     extra?: {
+      rear_defrost?: boolean;
+      rear_defrost_minutes?: number;
       seat?: { left_heat: number; right_heat: number; left_vent: number; right_vent: number; mode: 'heat' | 'vent' };
       reserve?: { task_id: string; time: string; time_zone: string; weeks: string; celsius: number; active: boolean };
     },
@@ -503,7 +505,7 @@ export function App() {
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ car_id: car.car_id, code: command.code, air, seat: extra?.seat, reserve: extra?.reserve }),
+        body: JSON.stringify({ car_id: car.car_id, code: command.code, air, ...extra }),
       });
       if (res.status === 401) {
         setPhase('expired');
@@ -541,6 +543,7 @@ export function App() {
   const lock = car && find(car, 'LockDoor');
   const airOn = car && find(car, 'OpenAir');
   const airOff = car && find(car, 'CloseAir');
+  const rearDefrost = car && find(car, 'RearDefrostCtl');
   const reported = shownSetpoint(car?.climate_set);
   const setpoint = draft ?? reported ?? 23;
   const fanLevel = fan ?? (typeof car?.climate_fan === 'number' ? car.climate_fan : 1);
@@ -808,7 +811,7 @@ export function App() {
             </div>
           )}
 
-          {(airOn || airOff || reported != null || typeof car.cabin_c === 'number' || typeof outsideTemp === 'number') && (
+          {(airOn || airOff || rearDefrost || reported != null || typeof car.cabin_c === 'number' || typeof outsideTemp === 'number') && (
             <section className="block climate">
               <div className="block-head">
                 <Typography.Text variant="body-strong">Климат</Typography.Text>
@@ -874,11 +877,34 @@ export function App() {
                 </div>
               </div>
               <div className="air-line">
-                <span>Стекло</span>
-                <button type="button" className={defrostOn ? 'chip on' : 'chip'} disabled={controlsDisabled} onClick={() => applyDefrost(!defrostOn)}>
-                  {defrostOn ? 'обогрев' : 'выкл'}
-                </button>
+                <span>Переднее стекло</span>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-label="Обогрев переднего стекла"
+                  aria-checked={defrostOn}
+                  className={defrostOn ? 'switch on' : 'switch'}
+                  disabled={controlsDisabled}
+                  onClick={() => applyDefrost(!defrostOn)}
+                />
               </div>
+              {rearDefrost && (
+                <div className="air-line">
+                  <span>Заднее стекло</span>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-label="Обогрев заднего стекла"
+                    aria-checked={car.rear_defrost === true}
+                    className={car.rear_defrost ? 'switch on' : 'switch'}
+                    disabled={controlsDisabled}
+                    onClick={() => void send(rearDefrost, undefined, {
+                      rear_defrost: car.rear_defrost !== true,
+                      rear_defrost_minutes: minutes,
+                    })}
+                  />
+                </div>
+              )}
               <button type="button" className="air-line plan-open" disabled={controlsDisabled} onClick={() => { setSchedule(true); tap('light'); }}>
                 <span>Расписание</span>
                 <b>3 задачи</b>
@@ -1564,6 +1590,7 @@ const sampleCar: Car = {
     { code: 'RemoteSearchCar', label: 'Погудеть' },
     { code: 'OpenAir', label: 'Климат 23°' },
     { code: 'CloseAir', label: 'Выключить климат' },
+    { code: 'RearDefrostCtl', label: 'Обогрев заднего стекла' },
     { code: 'OpenTrunk', label: 'Открыть багажник' },
     { code: 'CloseTrunk', label: 'Закрыть багажник' },
   ],
