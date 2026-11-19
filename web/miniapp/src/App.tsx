@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type PointerEvent, type ReactNode, type TransitionEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode, type TransitionEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { Button, CellList, CellSimple, Flex, Panel, Spinner, Typography } from '@maxhub/max-ui';
 import { PlaceMap } from './map';
@@ -162,6 +162,9 @@ export function App() {
   const [until, setUntil] = useState('');
   const [cars, setCars] = useState<Car[]>([]);
   const [selected, setSelected] = useState('');
+  const [requestedCars, setRequestedCars] = useState<ReadonlySet<string>>(new Set());
+  const pendingReports = useRef(new Set<string>());
+  const [loadingCars, setLoadingCars] = useState(false);
   const [details, setDetails] = useState(false);
   const [holdBusy, setHoldBusy] = useState(false);
   const [mapOpen, setMapOpen] = useState(false);
@@ -182,6 +185,7 @@ export function App() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [journal, setJournal] = useState<'commands' | 'people' | 'trips' | 'charges' | null>(null);
   const previewLock = preview && new URLSearchParams(window.location.search).get('lock') === '1';
+  const previewLoadingStatus = preview && new URLSearchParams(window.location.search).get('loading-status') === '1';
   const overlay = menuOpen || accountOpen || details || mapOpen || journal != null || schedule;
 
   useEffect(() => {
@@ -320,7 +324,9 @@ export function App() {
   }, [initData, previewLock]);
 
   const askCar = useCallback((carID: string) => {
-    if (preview || !carID) return;
+    if (preview || !carID || pendingReports.current.has(carID)) return;
+    pendingReports.current.add(carID);
+    setRequestedCars(new Set(pendingReports.current));
     void appFetch('/app/api/refresh', {
       method: 'POST',
       credentials: 'same-origin',
@@ -328,6 +334,9 @@ export function App() {
       body: JSON.stringify({ car_id: carID }),
     }).catch(() => {
       /* the list keeps the last report until the car answers */
+    }).finally(() => {
+      pendingReports.current.delete(carID);
+      setRequestedCars(new Set(pendingReports.current));
     });
   }, []);
 
@@ -420,11 +429,13 @@ export function App() {
     async function tick() {
       if (!alive || busy || document.hidden) return;
       busy = true;
+      setLoadingCars(true);
       try {
         await refreshCars();
       } catch {
         /* keep the last state until the next tick */
       } finally {
+        if (alive) setLoadingCars(false);
         busy = false;
       }
     }
@@ -437,6 +448,7 @@ export function App() {
     document.addEventListener('visibilitychange', onVisible);
     return () => {
       alive = false;
+      setLoadingCars(false);
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisible);
     };
@@ -449,6 +461,9 @@ export function App() {
 
   const car = cars.find((item) => item.car_id === selected) ?? cars[0];
 
+  const loadingStatus = previewLoadingStatus || loadingCars || (car != null && requestedCars.has(car.car_id));
+  const online = car?.online === true;
+  const controlsDisabled = !online || sending;
   const holdUntil = car?.hold_until;
   const holding = Boolean(holdUntil && Date.parse(holdUntil) > Date.now());
 
@@ -481,7 +496,7 @@ export function App() {
       reserve?: { task_id: string; time: string; time_zone: string; weeks: string; celsius: number; active: boolean };
     },
   ) {
-    if (!car || sendingRef.current) return false;
+    if (!car?.online || sendingRef.current) return false;
     sendingRef.current = true;
     setSending(true);
     try {
@@ -539,13 +554,13 @@ export function App() {
   const outsideTemp = car?.outside_c === 25 && car.ignition_on !== true ? undefined : car?.outside_c;
   const point = typeof car?.lat === 'number' && typeof car?.lng === 'number';
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     return () => {
       if (climateTimer.current != null) window.clearTimeout(climateTimer.current);
       climateTimer.current = null;
       climatePending.current = null;
     };
-  }, [car?.car_id]);
+  }, [car?.car_id, online]);
 
   useEffect(() => {
     setDraft(null);
@@ -710,7 +725,15 @@ export function App() {
             <button type="button" className="car-card" onClick={() => setDetails(true)}>
               <div className="car-top">
                 <strong className="model">{carName(car)}</strong>
-                <span className={car.phase === 'online' ? 'pill' : 'pill wait'}>{phaseLabel(car)}</span>
+                <span className="car-status">
+                  <span
+                    className={loadingStatus ? 'car-status-loading visible' : 'car-status-loading'}
+                    role="img"
+                    aria-label="Запрашиваем состояние"
+                    aria-hidden={!loadingStatus}
+                  />
+                  <span className={car.phase === 'online' ? 'pill' : 'pill wait'}>{phaseLabel(car)}</span>
+                </span>
               </div>
               <b className="soc">{typeof car.soc === 'number' ? `${Math.round(car.soc)}%` : '—'}</b>
               <span className={car.charging ? 'bar charging' : 'bar'} aria-hidden="true">
@@ -727,8 +750,10 @@ export function App() {
                 {typeof car.range_km === 'number' && <span>{Math.round(car.range_km)} км</span>}
                 {car.vin && <span>VIN {car.vin}</span>}
               </p>
-              <span className="report-time">{reportTime(car.updated_at)}</span>
-              <span className="report-time">{eventTime(car.event_received_at)}</span>
+              <span className="car-times">
+                <CarTimestamp kind="report" value={car.updated_at} />
+                <CarTimestamp kind="event" value={car.event_received_at} />
+              </span>
             </button>
             {point ? (
               <div className="map-card">
@@ -763,7 +788,7 @@ export function App() {
                     openLabel="Открыть"
                     closeLabel="Закрыть"
                     current={lockSide}
-                    disabled={sending}
+                    disabled={controlsDisabled}
                     onOpen={unlock ? () => void send(unlock) : undefined}
                     onClose={lock ? () => void send(lock) : undefined}
                   />
@@ -778,7 +803,7 @@ export function App() {
                     openLabel="Открыть"
                     closeLabel="Закрыть"
                     current={trunk.current}
-                    disabled={sending}
+                    disabled={controlsDisabled}
                     onOpen={openTrunk ? () => void send(openTrunk) : undefined}
                     onClose={closeTrunk ? () => void send(closeTrunk) : undefined}
                   />
@@ -796,7 +821,7 @@ export function App() {
                         label="Открыть"
                         state={glass.current === 'open' ? glass.text : ''}
                         active={glass.current === 'open'}
-                        disabled={sending}
+                        disabled={controlsDisabled}
                         onPress={() => void send(openWindow)}
                       />
                     )}
@@ -806,7 +831,7 @@ export function App() {
                         label="Проветрить"
                         state={glass.current === 'vent' ? glass.text : ''}
                         active={glass.current === 'vent'}
-                        disabled={sending}
+                        disabled={controlsDisabled}
                         onPress={() => void send(ventWindow)}
                       />
                     )}
@@ -816,7 +841,7 @@ export function App() {
                         label="Закрыть"
                         state={glass.current === 'close' ? glass.text : ''}
                         active={glass.current === 'close'}
-                        disabled={sending}
+                        disabled={controlsDisabled}
                         onPress={() => void send(closeWindow)}
                       />
                     )}
@@ -841,7 +866,7 @@ export function App() {
                 openState="включён"
                 closeState="выключен"
                 current={climate.current}
-                disabled={sending}
+                disabled={controlsDisabled}
                 onOpen={airOn ? () => { cancelClimate(); void send(airOn, airBody(Math.max(18, setpoint))); } : undefined}
                 onClose={airOff ? () => { cancelClimate(); void send(airOff); } : undefined}
               />
@@ -850,7 +875,7 @@ export function App() {
                   type="button"
                   className="round"
                   aria-label="Холоднее"
-                  disabled={!airOn || sending || setpoint <= 18}
+                  disabled={!airOn || controlsDisabled || setpoint <= 18}
                   onClick={() => applyTemp(setpoint - 0.5)}
                 >
                   −
@@ -863,7 +888,7 @@ export function App() {
                   type="button"
                   className="round"
                   aria-label="Теплее"
-                  disabled={!airOn || sending || setpoint >= 32.5}
+                  disabled={!airOn || controlsDisabled || setpoint >= 32.5}
                   onClick={() => applyTemp(setpoint + 0.5)}
                 >
                   +
@@ -872,11 +897,11 @@ export function App() {
               <div className="air-line">
                 <span>Обдув</span>
                 <div className="stepper">
-                  <button type="button" aria-label="Слабее" disabled={sending || fanLevel <= 1} onClick={() => applyFan(fanLevel - 1)}>
+                  <button type="button" aria-label="Слабее" disabled={controlsDisabled || fanLevel <= 1} onClick={() => applyFan(fanLevel - 1)}>
                     −
                   </button>
                   <b>{fanLevel}</b>
-                  <button type="button" aria-label="Сильнее" disabled={sending || fanLevel >= 8} onClick={() => applyFan(fanLevel + 1)}>
+                  <button type="button" aria-label="Сильнее" disabled={controlsDisabled || fanLevel >= 8} onClick={() => applyFan(fanLevel + 1)}>
                     +
                   </button>
                 </div>
@@ -885,7 +910,7 @@ export function App() {
                 <span>Время</span>
                 <div className="chips">
                   {[10, 15, 20, 30].map((value) => (
-                    <button key={value} type="button" className={minutes === value ? 'on' : ''} disabled={sending} onClick={() => applyMinutes(value)}>
+                    <button key={value} type="button" className={minutes === value ? 'on' : ''} disabled={controlsDisabled} onClick={() => applyMinutes(value)}>
                       {value}
                     </button>
                   ))}
@@ -893,17 +918,17 @@ export function App() {
               </div>
               <div className="air-line">
                 <span>Стекло</span>
-                <button type="button" className={defrostOn ? 'chip on' : 'chip'} disabled={sending} onClick={() => applyDefrost(!defrostOn)}>
+                <button type="button" className={defrostOn ? 'chip on' : 'chip'} disabled={controlsDisabled} onClick={() => applyDefrost(!defrostOn)}>
                   {defrostOn ? 'обогрев' : 'выкл'}
                 </button>
               </div>
               <div className="air-line">
                 <span>Очиститель</span>
-                <button type="button" className={purifier ? 'chip on' : 'chip'} disabled={sending} onClick={() => applyPurifier(!purifier)}>
+                <button type="button" className={purifier ? 'chip on' : 'chip'} disabled={controlsDisabled} onClick={() => applyPurifier(!purifier)}>
                   {purifier ? 'вкл' : 'выкл'}
                 </button>
               </div>
-              <button type="button" className="air-line plan-open" onClick={() => { setSchedule(true); tap('light'); }}>
+              <button type="button" className="air-line plan-open" disabled={controlsDisabled} onClick={() => { setSchedule(true); tap('light'); }}>
                 <span>Расписание</span>
                 <b>3 задачи</b>
               </button>
@@ -918,12 +943,12 @@ export function App() {
                   {car.climate_on === true ? '3 уровня' : 'Включите климат'}
                 </Typography.Text>
               </div>
-              <SeatControls levels={seats} disabled={sending || car.climate_on !== true} onChange={applySeats} />
+              <SeatControls levels={seats} disabled={controlsDisabled || car.climate_on !== true} onChange={applySeats} />
             </section>
           )}
 
           {search && (
-            <HoldButton disabled={sending} onHold={() => void send(search)}>
+            <HoldButton disabled={controlsDisabled} onHold={() => void send(search)}>
               <span className="face">Погудеть</span>
             </HoldButton>
           )}
@@ -935,7 +960,7 @@ export function App() {
       <ToastStack items={toasts} />
 
       {schedule && car && createPortal(
-        <ScheduleSheet carID={car.car_id} disabled={sending} onClose={() => setSchedule(false)} onCommit={applyPlan} />,
+        <ScheduleSheet carID={car.car_id} disabled={controlsDisabled} onClose={() => setSchedule(false)} onCommit={applyPlan} />,
         overlayRoot(),
       )}
 
@@ -1304,7 +1329,7 @@ function HoldButton({
     setArmed(false);
   }
 
-  useEffect(() => stop, []);
+  useLayoutEffect(() => stop, [disabled]);
 
   function start(event: PointerEvent<HTMLButtonElement>) {
     if (disabled) return;
@@ -1456,16 +1481,22 @@ function phaseLabel(car: Car) {
   return 'Ожидание';
 }
 
-function reportTime(updatedAt?: string) {
-  const when = updatedAt ? new Date(updatedAt) : null;
-  if (!when || Number.isNaN(when.getTime())) return 'Данных пока нет';
-  return `Последний отчёт: ${when.toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })}`;
-}
-
-function eventTime(receivedAt?: string) {
-  const when = receivedAt ? new Date(receivedAt) : null;
-  if (!when || Number.isNaN(when.getTime())) return 'Событий пока нет';
-  return `Событие получено: ${when.toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })}`;
+function CarTimestamp({ kind, value }: { kind: 'report' | 'event'; value?: string }) {
+  const report = kind === 'report';
+  const label = report ? 'Последний отчёт' : 'Событие получено';
+  const date = value ? new Date(value) : null;
+  const when = date && !Number.isNaN(date.getTime()) ? date : null;
+  const day = when?.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' });
+  const time = when?.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+  const description = when ? `${label}: ${when.toLocaleDateString('ru-RU')} ${time}` : `${label}: данных пока нет`;
+  return (
+    <span className="car-time" title={description} role="img" aria-label={description}>
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        {report ? <path d="M4 2h6l2 2v10H4zM6 7h4M6 10h4" /> : <path d="M9 2 4 9h4l-1 5 5-7H8z" />}
+      </svg>
+      {when ? <time dateTime={when.toISOString()}>{day} {time}</time> : '—'}
+    </span>
+  );
 }
 
 function volts(value?: number) {

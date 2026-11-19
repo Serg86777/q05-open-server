@@ -176,9 +176,52 @@ html.overlay-lock .shell {
   color: var(--text-secondary);
 }
 
-.report-time {
+.car-times {
   color: var(--text-secondary);
-  font-size: 12px;
+  display: flex;
+  flex-wrap: nowrap;
+  font-size: clamp(10px, 2.6vw, 12px);
+  font-variant-numeric: tabular-nums;
+  gap: 4px;
+  white-space: nowrap;
+}
+
+.car-time {
+  align-items: center;
+  display: inline-flex;
+  gap: 2px;
+}
+
+.car-time svg {
+  height: 1em;
+  width: 1em;
+}
+
+.car-status {
+  align-items: center;
+  display: inline-flex;
+  flex: 0 0 auto;
+  gap: 6px;
+}
+
+.car-status-loading {
+  background: currentColor;
+  border-radius: 50%;
+  color: var(--text-secondary);
+  flex: 0 0 6px;
+  height: 6px;
+  opacity: 0;
+  transition: opacity 160ms ease-in-out;
+}
+
+.car-status-loading.visible {
+  opacity: 1;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .car-status-loading {
+    transition: none;
+  }
 }
 
 .soc {
