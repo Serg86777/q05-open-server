@@ -778,7 +778,3 @@ func (s *Service) CarVIN(fp string) string {
 func (s *Service) Online(fp string) bool {
 	return s.MQTT.Online(fp)
 }
-
-func (s *Service) Linked(fp string) bool {
-	return s.MQTT.Linked(fp)
-}

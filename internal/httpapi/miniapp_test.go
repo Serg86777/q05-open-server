@@ -208,7 +208,7 @@ func TestMiniAppCarsNeedSession(t *testing.T) {
 	}
 }
 
-func TestPresenceFollowsTheSocket(t *testing.T) {
+func TestPresenceFollowsActiveMQTTSession(t *testing.T) {
 	svc, _, _, srv, mem := testApp(t, "bot-secret", "", "")
 	fp := strings.Repeat("cd", 32)
 	carID, err := mem.Adopt(t.Context(), fp, "42")
@@ -243,6 +243,14 @@ func TestPresenceFollowsTheSocket(t *testing.T) {
 
 	live := &mqtt.Session{FP: fp}
 	srv.ForceOnline(live)
+	pending := h.appCar(t.Context(), "42", row)
+	if pending["phase"] != "stale" || pending["online"] != false {
+		t.Fatalf("before MQTT login: %+v", pending)
+	}
+
+	live.Mu.Lock()
+	live.SessionKey = "123456789012345678901234"
+	live.Mu.Unlock()
 	shown := h.appCar(t.Context(), "42", row)
 	if shown["phase"] != "online" || shown["online"] != true {
 		t.Fatalf("connected %+v", shown)
@@ -252,14 +260,8 @@ func TestPresenceFollowsTheSocket(t *testing.T) {
 	}
 
 	srv.ForceOffline(live)
-	grace := h.appCar(t.Context(), "42", row)
-	if grace["phase"] != "online" || grace["online"] != true {
-		t.Fatalf("grace %+v", grace)
-	}
-
-	srv.SetLeftAt(fp, time.Now().Add(-31*time.Second))
 	gone := h.appCar(t.Context(), "42", row)
 	if gone["phase"] != "stale" || gone["online"] != false {
-		t.Fatalf("after grace %+v", gone)
+		t.Fatalf("disconnected %+v", gone)
 	}
 }

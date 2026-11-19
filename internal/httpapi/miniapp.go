@@ -129,23 +129,25 @@ func (h *handlers) appCar(ctx context.Context, user string, row map[string]any) 
 	model, _ := h.d.DB.Model(ctx, carID)
 	title, _ := h.d.DB.Title(ctx, carID)
 	fp, _ := h.d.DB.Fingerprint(ctx, carID)
+	online := h.d.Fleet.Online(fp)
 	item := map[string]any{
 		"car_id":   carID,
 		"model":    model,
 		"title":    title,
 		"phase":    "waiting",
+		"online":   online,
 		"commands": appCommands(model),
+	}
+	if online {
+		item["phase"] = "online"
 	}
 	if vin := h.d.Fleet.CarVIN(fp); vin != "" {
 		item["vin"] = vin
 	}
 	body, err := h.d.Fleet.State(ctx, user, carID)
 	if err != nil {
-		item["online"] = false
 		return item
 	}
-	linked := h.d.Fleet.Linked(fp)
-	item["online"] = linked
 	updated, _ := body["updated_at"].(string)
 	if eventAt, ok := body["event_received_at"].(string); ok && eventAt != "" {
 		item["event_received_at"] = eventAt
@@ -153,9 +155,7 @@ func (h *handlers) appCar(ctx context.Context, user string, row map[string]any) 
 	if updated != "" {
 		item["updated_at"] = updated
 	}
-	if linked {
-		item["phase"] = "online"
-	} else if updated != "" {
+	if !online && updated != "" {
 		item["phase"] = "stale"
 	}
 	state, _ := body["state"].(map[string]any)
