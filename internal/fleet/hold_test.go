@@ -70,12 +70,12 @@ func TestHoldScheduleAcrossReconnectAndRestart(t *testing.T) {
 	}
 
 	restarted := New(db, server, "$vdp/40001", nil)
-	boot := start.Add(7 * time.Minute)
+	boot := start.Add(2*time.Minute + 30*time.Second)
 	restarted.runDueHolds(ctx, boot, boot)
 	if second.NextID != 3 {
 		t.Fatal("replayed an interval missed during downtime")
 	}
-	restarted.runDueHolds(ctx, start.Add(9*time.Minute), boot)
+	restarted.runDueHolds(ctx, start.Add(3*time.Minute), boot)
 	if second.NextID != 4 {
 		t.Fatal("did not resume on the original schedule")
 	}

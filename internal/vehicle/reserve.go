@@ -6,15 +6,15 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // AirPlan is one climate reservation. cmdReserveOpenAir reads
 // orderStartTime as "%Y-%m-%d %H-%M-%S", repetitionCycle as comma-separated
-// weekdays (its own default list writes Sunday as 0), and strategyID.
+// weekdays (Saturday is 7 and Sunday is 0), and strategyID.
 // The saved airTemperature is later started as OpenAir, encoded in tenths.
-// opration 2 is this command's
-// translation table always sends. status is copied into the same tactic:
-// 1 keeps the task, 0 stores it off. Each run is 10 minutes.
+// The command sends opration 2. status 1 adds the task and status 0 deletes
+// it. Each run is 10 minutes.
 type AirPlan struct {
 	ID      string
 	Time    string
@@ -56,9 +56,9 @@ func reserveAirTactic(plan AirPlan) (map[string]any, error) {
 		status = 1
 	}
 	return map[string]any{
-		"orderStartTime":         fmt.Sprintf("2024-01-01 %02d-%02d-00", hour, minute),
+		"orderStartTime":         fmt.Sprintf("%s %02d-%02d-00", time.Now().Format(time.DateOnly), hour, minute),
 		"repetitionCycle":        weeks,
-		"strategyID":             plan.ID,
+		"strategyID":             "10000" + plan.ID,
 		"opration":               2,
 		"status":                 status,
 		"airTemperature":         temperature,
@@ -115,7 +115,10 @@ func weekList(raw string) (string, error) {
 	}
 	out := make([]string, len(days))
 	for i, day := range days {
-		if day == 7 {
+		switch day {
+		case 6:
+			day = 7
+		case 7:
 			day = 0
 		}
 		out[i] = strconv.Itoa(day)

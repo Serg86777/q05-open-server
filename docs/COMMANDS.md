@@ -67,7 +67,7 @@
 | `OpenTrunk` | BDC_Service | открыть багажник, отдельных параметров в строках нет |
 | `CloseTrunk` | BDC_Service | закрыть багажник, отдельных параметров в строках нет |
 | `ControlPTSCmd` | BDC_Service | то же действие в TLV, `tBOXRemoteTrunk` 2 и 1, направление не подписано; на MQTT не слать |
-| `ReserveOpenAir` | BDC_Service | `bookingACTactics` — JSON-строка с массивом из одного расписания; изменённое расписание отправляется отдельной командой; поля `orderStartTime`, `repetitionCycle`, `strategyID`, `opration` 2, `status`, `airTemperature` в десятых, `airRunTime`, `airMode`, `airOption`, `airWind`, `airPurifierOpenOrClose` |
+| `ReserveOpenAir` | BDC_Service | `bookingACTactics` — JSON-строка с массивом из одного расписания; изменённое расписание отправляется отдельной командой; поля `orderStartTime`, `repetitionCycle`, `strategyID`, `opration` 2, `status` (`1` — добавление, `0` — удаление), `airTemperature` в десятых, `airRunTime`, `airMode`, `airOption`, `airWind`, `airPurifierOpenOrClose` |
 
 Для `OpenAir` и `ReserveOpenAir` передаётся `выбранная температура × 10`; Hi представляется как 32,5 °C и передаётся как 325. Кодирование Hi требует проверки на автомобиле. Способ отправки Lo не подтверждён, поэтому он недоступен в командах.
 | `ReserveCharge` | BDC_Service | заряд, окно времени, повтор, `taskId` |

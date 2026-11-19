@@ -7,7 +7,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-const HoldInterval = 3 * time.Minute
+const HoldInterval = time.Minute
 
 type Hold struct {
 	CarID   string

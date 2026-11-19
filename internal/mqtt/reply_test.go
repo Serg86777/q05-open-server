@@ -55,3 +55,26 @@ func TestReplyWithoutIDRemainsCompatible(t *testing.T) {
 		t.Fatal("legacy reply was missed")
 	}
 }
+
+func TestReserveOpenAirStrategyReplyMatchesRequest(t *testing.T) {
+	s := &Session{}
+	ch, stop := s.WaitForReply("ReserveOpenAir", "ffba25a3ed74d97a", true)
+	defer stop()
+
+	s.NoteReply([]byte(`[{"strategy_code":"ReserveOpenAir","success":true},{"strategy_code":"ReserveOpenAir","service_req_id":"old","success":true}]`))
+	select {
+	case <-ch:
+		t.Fatal("accepted a strategy reply without the matching request ID")
+	default:
+	}
+
+	s.NoteReply([]byte(`[{"code":200,"success":true,"service_code":"BDC_Service","strategy_code":"ReserveOpenAir","service_req_id":"ffba25a3ed74d97a","strategy_id":"100002","params":{"respStatus":1}}]`))
+	select {
+	case got := <-ch:
+		if !got.Success || got.Code != 200 {
+			t.Fatalf("unexpected reply: %+v", got)
+		}
+	default:
+		t.Fatal("matching strategy reply was missed")
+	}
+}
