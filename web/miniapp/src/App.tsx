@@ -775,7 +775,7 @@ export function App() {
           <Board lines={notices(car)} />
 
           {(unlock || lock || openTrunk || closeTrunk || ventWindow || closeWindow) && (
-            <div className="grid min-w-0 auto-cols-fr grid-flow-col gap-2">
+            <div className="mx-auto grid w-[max(calc(80%+16px),290px)] min-w-0 max-w-full auto-cols-fr grid-flow-col gap-4">
               {(unlock || lock) && (
                 <AccessButton
                   label="Замок"
@@ -1224,12 +1224,12 @@ function AccessButton({
   onCommand: (command: Command) => Promise<boolean>;
   hold?: boolean;
 }) {
-  const className = 'relative isolate flex min-h-32 min-w-0 flex-col items-center justify-center gap-1 overflow-hidden rounded-[20px] border border-solid border-(--card-border) bg-(--background-card) px-1.5 py-3 font-[inherit] text-(--text-primary) focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-(--text-themed) enabled:cursor-pointer';
+  const className = 'relative isolate flex min-h-[102px] min-w-0 flex-col items-center justify-center gap-1 overflow-hidden rounded-[20px] border border-solid border-(--card-border) bg-(--background-card) px-1.5 py-3 font-[inherit] text-(--text-primary) focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-(--text-themed) enabled:cursor-pointer';
   const actionText = command ? action : 'Недоступно';
   const description = `${label}. ${actionText}.${hold && command ? ' Удерживайте кнопку.' : ''}`;
   const face = (
     <span className="relative z-10 flex flex-col items-center gap-1 leading-tight">
-      <svg className="mb-1 size-6 text-(--text-themed)" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+      <svg className="mb-1 size-5 text-(--text-themed)" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
         <path d={accessIcons[icon]} />
       </svg>
       <span className="text-sm font-semibold">{label}</span>
