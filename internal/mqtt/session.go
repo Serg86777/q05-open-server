@@ -38,6 +38,7 @@ type Session struct {
 	Role       string
 	ID         string
 	Version    byte
+	keepAlive  uint16
 	Conn       net.Conn
 	Topics     map[string]byte
 	Mu         sync.Mutex

@@ -2,6 +2,7 @@ package mqtt
 
 import (
 	"bufio"
+	"encoding/binary"
 	"errors"
 	"fmt"
 	"io"
@@ -78,59 +79,65 @@ func EncodeRemain(n int) []byte {
 }
 
 func ParseConnect(body []byte) (string, byte, string, error) {
+	id, version, pass, _, err := parseConnect(body)
+	return id, version, pass, err
+}
+
+func parseConnect(body []byte) (string, byte, string, uint16, error) {
 	name, rest, err := MQTTString(body)
 	if err != nil {
-		return "", 0, "", err
+		return "", 0, "", 0, err
 	}
 	if name != "MQTT" && name != "MQIsdp" {
-		return "", 0, "", fmt.Errorf("protocol %s", name)
+		return "", 0, "", 0, fmt.Errorf("protocol %s", name)
 	}
 	if len(rest) < 4 {
-		return "", 0, "", errors.New("short connect")
+		return "", 0, "", 0, errors.New("short connect")
 	}
 	version := rest[0]
 	flags := rest[1]
+	keepAlive := binary.BigEndian.Uint16(rest[2:4])
 	rest = rest[4:]
 	if version >= 5 {
 		rest, err = skipMQTTProps(rest)
 		if err != nil {
-			return "", version, "", err
+			return "", version, "", 0, err
 		}
 	}
 	id, rest, err := MQTTString(rest)
 	if err != nil {
-		return "", version, "", err
+		return "", version, "", 0, err
 	}
 	if flags&0x04 != 0 {
 		if version >= 5 {
 			rest, err = skipMQTTProps(rest)
 			if err != nil {
-				return "", version, "", err
+				return "", version, "", 0, err
 			}
 		}
 		_, rest, err = MQTTString(rest)
 		if err != nil {
-			return "", version, "", err
+			return "", version, "", 0, err
 		}
 		_, rest, err = MQTTString(rest)
 		if err != nil {
-			return "", version, "", err
+			return "", version, "", 0, err
 		}
 	}
 	if flags&0x80 != 0 {
 		_, rest, err = MQTTString(rest)
 		if err != nil {
-			return "", version, "", err
+			return "", version, "", 0, err
 		}
 	}
 	pass := ""
 	if flags&0x40 != 0 {
 		pass, _, err = MQTTString(rest)
 		if err != nil {
-			return "", version, "", err
+			return "", version, "", 0, err
 		}
 	}
-	return id, version, pass, nil
+	return id, version, pass, keepAlive, nil
 }
 
 func ParsePublish(flags byte, body []byte, version byte) (string, []byte, error) {

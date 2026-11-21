@@ -120,6 +120,76 @@ func TestMiniAppRejectsStaleLaunch(t *testing.T) {
 	}
 }
 
+func TestMiniAppWakeWakesConnectedCar(t *testing.T) {
+	_, _, mux, srv, mem := testApp(t, "bot-secret", "", "")
+	fp := strings.Repeat("ab", 32)
+	if _, err := mem.Adopt(t.Context(), fp, "42"); err != nil {
+		t.Fatal(err)
+	}
+	left, right := net.Pipe()
+	defer left.Close()
+	defer right.Close()
+	key, err := protocol.NewSessionKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.ForceOnline(&mqtt.Session{
+		FP: fp, Conn: left, Topics: map[string]byte{"$vdp/40001": 1},
+		NextID: 1, Version: 5, DID: "stand-1", SessionKey: key,
+	})
+	unauthenticated := httptest.NewRecorder()
+	mux.ServeHTTP(unauthenticated, httptest.NewRequest(http.MethodPost, "/app/api/wake", nil))
+	if unauthenticated.Code != http.StatusUnauthorized {
+		t.Fatalf("anonymous wake status: %d", unauthenticated.Code)
+	}
+
+	cookie := appCookie(t, mux)
+	reader := bufio.NewReader(right)
+	req := httptest.NewRequest(http.MethodPost, "/app/api/wake", nil)
+	req.AddCookie(cookie)
+	rec := httptest.NewRecorder()
+	mux.ServeHTTP(rec, req)
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("wake status: %d", rec.Code)
+	}
+	if err := right.SetReadDeadline(time.Now().Add(2 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	typ, flags, body, err := mqtt.ReadPacket(reader)
+	if err != nil || typ != mqtt.Publish {
+		t.Fatalf("packet type %d: %v", typ, err)
+	}
+	topic, payload, err := mqtt.ParsePublish(flags, body, 5)
+	if err != nil || topic != "$vdp/40001" {
+		t.Fatalf("topic %q: %v", topic, err)
+	}
+	var msg protocol.Message
+	if err := json.Unmarshal(payload, &msg); err != nil {
+		t.Fatal(err)
+	}
+	enc, ok := msg.Cipher()
+	if !ok {
+		t.Fatalf("missing ciphertext: %s", payload)
+	}
+	plain, err := protocol.Decrypt(enc, key, msg.R, msg.Z)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var services []struct {
+		Service string          `json:"service_code"`
+		Command string          `json:"command_code"`
+		ID      string          `json:"service_req_id"`
+		Params  json.RawMessage `json:"params"`
+	}
+	if err := json.Unmarshal(plain, &services); err != nil {
+		t.Fatal(err)
+	}
+	if len(services) != 1 || services[0].Service != "RemoteWakeUpService" || services[0].Command != "RemoteWakeUp" ||
+		services[0].ID == "" || string(services[0].Params) != "{}" {
+		t.Fatalf("unexpected command: %s", plain)
+	}
+}
+
 func TestMiniAppRefreshAsksAQuietCar(t *testing.T) {
 	svc, _, mux, srv, mem := testApp(t, "bot-secret", "", "")
 	_ = svc

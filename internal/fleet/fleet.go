@@ -457,7 +457,8 @@ func (s *Service) command(ctx context.Context, user, carID, actionID string, req
 		return nil, err
 	}
 	s.mu.Lock()
-	allowIDLess = allowIDLess && !s.uncertainReplies[carID][command]
+	// Automatic wake-ups can produce replies while a manual wake-up is pending.
+	allowIDLess = allowIDLess && command != vehicle.RemoteWakeUp && !s.uncertainReplies[carID][command]
 	s.mu.Unlock()
 	replies, stop := sess.WaitForReply(command, built.Sers[0].ServiceReqID, allowIDLess)
 	defer stop()

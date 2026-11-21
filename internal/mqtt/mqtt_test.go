@@ -12,9 +12,26 @@ import (
 	"q05/internal/protocol"
 )
 
-func TestIdleWaitOutlastsCarKeepalive(t *testing.T) {
-	if IdleWait < 9*time.Minute {
-		t.Fatalf("idle %s ends before a 360s keepalive can arrive", IdleWait)
+func TestConnectIdleWait(t *testing.T) {
+	for _, tc := range []struct {
+		keepAlive uint16
+		want      time.Duration
+	}{
+		{0, 10 * time.Minute},
+		{240, 6 * time.Minute},
+		{360, 9 * time.Minute},
+		{1, 1500 * time.Millisecond},
+	} {
+		body := AppendMQTTString(nil, "MQTT")
+		body = append(body, 4, 2, byte(tc.keepAlive>>8), byte(tc.keepAlive))
+		body = AppendMQTTString(body, "car")
+		_, _, _, keepAlive, err := parseConnect(body)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := connectIdleWait(keepAlive); got != tc.want {
+			t.Errorf("Keep Alive %d: got %s, want %s", tc.keepAlive, got, tc.want)
+		}
 	}
 }
 

@@ -67,14 +67,33 @@ func (h *handlers) appAuth(w http.ResponseWriter, r *http.Request) {
 		SameSite: http.SameSiteLaxMode,
 	})
 	writeJSON(w, map[string]any{"name": who.Name, "expires": exp.Unix()})
+	user := who.User
+	if telegram {
+		user = "telegram:" + user
+	}
 	if h.d.DB != nil {
-		user := who.User
-		if telegram {
-			user = "telegram:" + user
-		}
 		if err := h.d.DB.RememberName(r.Context(), user, who.Name); err != nil {
 			log.Printf("name: %v", err)
 		}
+	}
+}
+
+func (h *handlers) appWake(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	user, err := h.appUser(r)
+	if err != nil {
+		writeAppErr(w, "unauthorized")
+		return
+	}
+	h.wakeAppCars(r.Context(), user)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *handlers) wakeAppCars(ctx context.Context, user string) {
+	if h.d.Fleet != nil {
+		ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		defer cancel()
+		h.d.Fleet.WakeOnAppLogin(ctx, user)
 	}
 }
 

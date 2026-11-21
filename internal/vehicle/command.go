@@ -23,6 +23,19 @@ type service struct {
 	Params       map[string]any `json:"params,omitempty"`
 }
 
+const RemoteWakeUp = "RemoteWakeUp"
+
+func (s service) MarshalJSON() ([]byte, error) {
+	type fields service
+	if s.CommandCode != RemoteWakeUp || len(s.Params) != 0 {
+		return json.Marshal(fields(s))
+	}
+	return json.Marshal(struct {
+		fields
+		Params map[string]any `json:"params"`
+	}{fields(s), map[string]any{}})
+}
+
 // Request is one button or API call. Confirm is required for anything that
 // can move the car. QueryVehicleInfo does not need it.
 type Request struct {
@@ -113,7 +126,7 @@ func defaultService(code string) string {
 	switch code {
 	case "OpenAir", "CloseAir":
 		return "AC_Service"
-	case "RemoteWakeUp":
+	case RemoteWakeUp:
 		return "RemoteWakeUpService"
 	default:
 		return "BDC_Service"

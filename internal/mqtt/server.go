@@ -26,9 +26,7 @@ const (
 	ProtocolData     = "q05-data"
 	HandshakeWait    = 15 * time.Second
 	FirstWait        = 20 * time.Second
-	// The car keepalive is 360s and the sleep ping is 240s. This stays open
-	// past both. Any packet, including PINGREQ, starts the window again.
-	IdleWait = 10 * time.Minute
+	IdleWait         = 10 * time.Minute // Fallback when CONNECT declares zero Keep Alive.
 )
 
 var ErrNotConfirmed = errors.New("ждёт подтверждения")
@@ -137,9 +135,16 @@ func (s *Server) handle(conn net.Conn) {
 			return
 		}
 		if typ == Connect {
-			wait = IdleWait
+			wait = connectIdleWait(sess.keepAlive)
 		}
 	}
+}
+
+func connectIdleWait(keepAlive uint16) time.Duration {
+	if keepAlive == 0 {
+		return IdleWait
+	}
+	return time.Duration(keepAlive) * 1500 * time.Millisecond
 }
 
 // NoteFingerprint reports the first time this process sees the fingerprint.
@@ -168,7 +173,7 @@ func peerFingerprint(conn *tls.Conn) (string, error) {
 func (s *Server) dispatch(sess *Session, typ byte, flags byte, body []byte) error {
 	switch typ {
 	case Connect:
-		id, version, _, err := ParseConnect(body)
+		id, version, _, keepAlive, err := parseConnect(body)
 		if err != nil {
 			return err
 		}
@@ -177,8 +182,9 @@ func (s *Server) dispatch(sess *Session, typ byte, flags byte, body []byte) erro
 		}
 		sess.ID = id
 		sess.Version = version
+		sess.keepAlive = keepAlive
 		s.attach(sess)
-		sess.Logf("connect mqtt %d", version)
+		sess.Logf("connect mqtt %d keep_alive_seconds=%d idle_timeout=%s", version, keepAlive, connectIdleWait(keepAlive))
 		ack := []byte{0x00, 0x00}
 		if version >= 5 {
 			ack = append(ack, 0x00)
