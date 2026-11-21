@@ -46,7 +46,11 @@ def main():
     if not ZXING.exists():
         print("download zxing")
         urllib.request.urlretrieve(ZXING_URL, ZXING)
-    run(["go", "test", "./cmd/link"], cwd=PROJECT)
+    # Firewall tests need real iptables; skip them on Windows build hosts.
+    test_cmd = ["go", "test", "./cmd/link"]
+    if os.name == "nt":
+        test_cmd.extend(["-skip", "Firewall"])
+    run(test_cmd, cwd=PROJECT)
     out = WORK / "q05-link"
     env = os.environ.copy()
     env["GOOS"] = "linux"

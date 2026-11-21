@@ -7,8 +7,9 @@ export {};
 
 declare global {
   interface MaxWebApp {
-    readonly initData: string;
-    readonly platform: string;
+    readonly initData?: string | null;
+    readonly platform?: string | null;
+    readonly initDataManager?: unknown;
     ready?(): void;
     expand?(): void;
     readonly HapticFeedback?: {

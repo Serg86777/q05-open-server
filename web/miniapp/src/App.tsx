@@ -126,19 +126,19 @@ function Diagnostics({ car }: { car: Car }) {
   return <section className="diagnostics" aria-label="Диагностика">
     <Typography.Text variant="body-strong">Диагностика</Typography.Text>
     {e && <div>
-      <div>Ячейки: {e.min_voltage_v.toFixed(3)}–{e.max_voltage_v.toFixed(3)} В (мин. {e.min_voltage_subsystem}/{e.min_voltage_cell}, макс. {e.max_voltage_subsystem}/{e.max_voltage_cell})</div>
+      <div>Ячейки: {Number(e.min_voltage_v).toFixed(3)}–{Number(e.max_voltage_v).toFixed(3)} В (мин. {e.min_voltage_subsystem}/{e.min_voltage_cell}, макс. {e.max_voltage_subsystem}/{e.max_voltage_cell})</div>
       <div>Температура: {e.min_temp_c}–{e.max_temp_c} °C (мин. {e.min_temp_subsystem}/{e.min_temp_sensor}, макс. {e.max_temp_subsystem}/{e.max_temp_sensor})</div>
     </div>}
     {car.battery_voltages?.map((v, i) => <details key={`v${i}`}>
-      <summary>Батарея {v.number}: {v.voltage_v.toFixed(1)} В, {v.current_a.toFixed(1)} А · ячеек {v.total_cells}{v.cells_v.length ? ` · ${Math.min(...v.cells_v).toFixed(3)}–${Math.max(...v.cells_v).toFixed(3)} В` : ''}</summary>
-      <div className="diagnostic-values">{v.cells_v.map((value, j) => <span key={j}>{v.first_cell + j}: {value.toFixed(3)} В</span>)}</div>
+      <summary>Батарея {v.number}: {Number(v.voltage_v).toFixed(1)} В, {Number(v.current_a).toFixed(1)} А · ячеек {v.total_cells}{v.cells_v?.length ? ` · ${Math.min(...v.cells_v).toFixed(3)}–${Math.max(...v.cells_v).toFixed(3)} В` : ''}</summary>
+      <div className="diagnostic-values">{(v.cells_v ?? []).map((value, j) => <span key={j}>{v.first_cell + j}: {Number(value).toFixed(3)} В</span>)}</div>
     </details>)}
     {car.battery_temperatures?.map((v, i) => <details key={`t${i}`}>
-      <summary>Подсистема {v.number}: датчиков {v.sensors_c.length}{v.sensors_c.length ? ` · ${Math.min(...v.sensors_c)}–${Math.max(...v.sensors_c)} °C` : ''}</summary>
-      <div className="diagnostic-values">{v.sensors_c.map((value, j) => <span key={j}>{j + 1}: {value} °C</span>)}</div>
+      <summary>Подсистема {v.number}: датчиков {v.sensors_c?.length ?? 0}{v.sensors_c?.length ? ` · ${Math.min(...v.sensors_c)}–${Math.max(...v.sensors_c)} °C` : ''}</summary>
+      <div className="diagnostic-values">{(v.sensors_c ?? []).map((value, j) => <span key={j}>{j + 1}: {value} °C</span>)}</div>
     </details>)}
-    {car.motors?.map((m, i) => <div key={`m${i}`}>Двигатель {m.number}: состояние {m.state}, {m.rpm} об/мин, {m.torque_nm.toFixed(1)} Н·м; двигатель {m.motor_c} °C, контроллер {m.controller_c} °C, {m.voltage_v.toFixed(1)} В, {m.current_a.toFixed(1)} А</div>)}
-    {car.alarms && <div>Тревоги: уровень {car.alarms.level}, маска 0x{car.alarms.mask.toString(16).toUpperCase().padStart(8, '0')}{car.alarms.codes_unparsed ? ' · коды не расшифрованы' : ''}</div>}
+    {car.motors?.map((m, i) => <div key={`m${i}`}>Двигатель {m.number}: состояние {m.state}, {m.rpm} об/мин, {Number(m.torque_nm).toFixed(1)} Н·м; двигатель {m.motor_c} °C, контроллер {m.controller_c} °C, {Number(m.voltage_v).toFixed(1)} В, {Number(m.current_a).toFixed(1)} А</div>)}
+    {car.alarms && <div>Тревоги: уровень {car.alarms.level}, маска 0x{Number(car.alarms.mask).toString(16).toUpperCase().padStart(8, '0')}{car.alarms.codes_unparsed ? ' · коды не расшифрованы' : ''}</div>}
   </section>;
 }
 
@@ -149,7 +149,7 @@ const preview =
   import.meta.env.DEV && new URLSearchParams(window.location.search).get('preview') === '1';
 
 export function App() {
-  const initData = webApp?.initData ?? '';
+  const initData = typeof webApp?.initData === 'string' ? webApp.initData : '';
   const [phase, setPhase] = useState<Phase>(initData || preview ? 'loading' : 'outside');
   const [name, setName] = useState('');
   const [userID, setUserID] = useState('');

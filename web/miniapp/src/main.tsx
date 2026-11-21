@@ -6,8 +6,12 @@ import { App } from './App';
 import { webApp } from './platform';
 
 const platform = webApp?.platform === 'ios' ? 'ios' : 'android';
-webApp?.ready?.();
-webApp?.expand?.();
+try {
+  webApp?.ready?.();
+  webApp?.expand?.();
+} catch {
+  /* desktop / broken bridge must not blank the app */
+}
 const root = document.getElementById('root');
 if (root) {
   createRoot(root).render(
