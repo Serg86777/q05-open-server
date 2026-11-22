@@ -143,7 +143,7 @@ func (b *Bot) handle(ctx context.Context, u update) {
 	text, _ := b.core.Screen(ctx, user, headline, "")
 	payload := map[string]any{"chat_id": m.Chat.ID, "text": text}
 	if strings.HasPrefix(b.PublicURL, "https://") {
-		payload["reply_markup"] = map[string]any{"inline_keyboard": [][]any{{map[string]any{"text": "Открыть приложение", "web_app": map[string]string{"url": b.PublicURL + "/app/"}}}}}
+		payload["reply_markup"] = map[string]any{"inline_keyboard": [][]any{{map[string]any{"text": "Открыть приложение", "web_app": map[string]string{"url": b.PublicURL + "/app/?platform=telegram"}}}}}
 	}
 	if err := b.call(ctx, "sendMessage", payload, nil); err != nil {
 		log.Printf("telegram send: %v", err)
