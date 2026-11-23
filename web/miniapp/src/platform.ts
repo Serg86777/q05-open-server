@@ -1,16 +1,28 @@
-function maxBridge(): MaxWebApp | undefined {
-  const app = window.WebApp;
-  // MAX SDK owns window.WebApp and exposes initDataManager; Telegram uses window.Telegram.WebApp.
-  if (app && ('initDataManager' in app || typeof (app as { initData?: unknown }).initData === 'string')) {
-    return app;
+function isTelegramLaunch(): boolean {
+  const query = new URLSearchParams(location.search);
+  for (const params of [new URLSearchParams(location.hash.slice(1)), query]) {
+    if (params.has('tgWebAppData') || params.has('tgWebAppPlatform')) return true;
+    if (params.has('WebAppData') || params.has('WebAppPlatform')) return false;
   }
-  return undefined;
+  return query.get('platform') === 'telegram' || Boolean(window.Telegram?.WebApp?.initData);
 }
 
-const max = maxBridge();
-const tg = window.Telegram?.WebApp;
-export const telegram = !max && Boolean(tg?.initData);
-export const webApp = telegram ? tg : max ?? window.WebApp;
+const telegram = isTelegramLaunch();
+const bridge = () => telegram ? window.Telegram?.WebApp : window.WebApp;
+export let webApp = bridge();
+
+export async function loadWebApp(): Promise<void> {
+  if (webApp?.initData) return;
+  await new Promise<void>((resolve) => {
+    const script = document.createElement('script');
+    script.src = telegram
+      ? 'https://telegram.org/js/telegram-web-app.js'
+      : 'https://st.max.ru/js/max-web-app.js';
+    script.onload = script.onerror = () => resolve();
+    document.head.appendChild(script);
+  });
+  webApp = bridge();
+}
 
 export function appFetch(input: RequestInfo | URL, init: RequestInit = {}): Promise<Response> {
   const headers = new Headers(init.headers);

@@ -26,10 +26,7 @@ const (
 	ProtocolData     = "q05-data"
 	HandshakeWait    = 15 * time.Second
 	FirstWait        = 20 * time.Second
-	// The car keepalive is 360s and the sleep ping is 240s. This stays open
-	// past both. Any packet, including PINGREQ, starts the window again.
-	IdleWait  = 10 * time.Minute
-	LinkGrace = 30 * time.Second
+	IdleWait         = 10 * time.Minute // Fallback when CONNECT declares zero Keep Alive.
 )
 
 var ErrNotConfirmed = errors.New("ждёт подтверждения")
@@ -54,7 +51,6 @@ type Server struct {
 	dataByFP  map[string]*Session
 	messages  []Message
 	lastReply *CommandReply
-	left      map[string]time.Time
 	known     map[string]bool
 	printed   map[string]bool
 }
@@ -139,9 +135,16 @@ func (s *Server) handle(conn net.Conn) {
 			return
 		}
 		if typ == Connect {
-			wait = IdleWait
+			wait = connectIdleWait(sess.keepAlive)
 		}
 	}
+}
+
+func connectIdleWait(keepAlive uint16) time.Duration {
+	if keepAlive == 0 {
+		return IdleWait
+	}
+	return time.Duration(keepAlive) * 1500 * time.Millisecond
 }
 
 // NoteFingerprint reports the first time this process sees the fingerprint.
@@ -170,7 +173,7 @@ func peerFingerprint(conn *tls.Conn) (string, error) {
 func (s *Server) dispatch(sess *Session, typ byte, flags byte, body []byte) error {
 	switch typ {
 	case Connect:
-		id, version, _, err := ParseConnect(body)
+		id, version, _, keepAlive, err := parseConnect(body)
 		if err != nil {
 			return err
 		}
@@ -179,8 +182,9 @@ func (s *Server) dispatch(sess *Session, typ byte, flags byte, body []byte) erro
 		}
 		sess.ID = id
 		sess.Version = version
+		sess.keepAlive = keepAlive
 		s.attach(sess)
-		sess.Logf("connect mqtt %d", version)
+		sess.Logf("connect mqtt %d keep_alive_seconds=%d idle_timeout=%s", version, keepAlive, connectIdleWait(keepAlive))
 		ack := []byte{0x00, 0x00}
 		if version >= 5 {
 			ack = append(ack, 0x00)
@@ -274,9 +278,6 @@ func (s *Server) attach(sess *Session) {
 			_ = old.Conn.Close()
 		}
 		sessions[sess.FP] = sess
-		if sess.Role != ProtocolData {
-			delete(s.left, sess.FP)
-		}
 		if s.known == nil {
 			s.known = map[string]bool{}
 		}
@@ -310,12 +311,6 @@ func (s *Server) drop(sess *Session) {
 		}
 		if sessions[sess.FP] == sess {
 			delete(sessions, sess.FP)
-			if sess.Role != ProtocolData {
-				if s.left == nil {
-					s.left = map[string]time.Time{}
-				}
-				s.left[sess.FP] = time.Now()
-			}
 			s.mu.Unlock()
 			if s.Hooks.OnDrop != nil {
 				s.Hooks.OnDrop(sess)
@@ -636,21 +631,6 @@ func (s *Server) Online(fp string) bool {
 	return sess.SessionKey != ""
 }
 
-// Linked is a live socket, or one that closed less than LinkGrace ago.
-// It does not look at the age of the last telemetry report.
-func (s *Server) Linked(fp string) bool {
-	if fp == "" {
-		return false
-	}
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.byFP[fp] != nil {
-		return true
-	}
-	at, ok := s.left[fp]
-	return ok && time.Since(at) < LinkGrace
-}
-
 func (s *Server) KnownFP(fp string) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -675,7 +655,6 @@ func (s *Server) ForceOnline(sess *Session) {
 			s.byFP = map[string]*Session{}
 		}
 		s.byFP[sess.FP] = sess
-		delete(s.left, sess.FP)
 		if s.known == nil {
 			s.known = map[string]bool{}
 		}
@@ -685,19 +664,9 @@ func (s *Server) ForceOnline(sess *Session) {
 	s.car = sess
 }
 
-// ForceOffline removes a live session and records left time (tests).
+// ForceOffline removes a live session (tests).
 func (s *Server) ForceOffline(sess *Session) {
 	s.drop(sess)
-}
-
-// SetLeftAt records when a fingerprint left (tests for link grace).
-func (s *Server) SetLeftAt(fp string, at time.Time) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if s.left == nil {
-		s.left = map[string]time.Time{}
-	}
-	s.left[fp] = at
 }
 
 // LabCar returns the lab-mode single session (tests).

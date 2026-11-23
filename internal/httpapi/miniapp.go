@@ -67,14 +67,33 @@ func (h *handlers) appAuth(w http.ResponseWriter, r *http.Request) {
 		SameSite: http.SameSiteLaxMode,
 	})
 	writeJSON(w, map[string]any{"name": who.Name, "expires": exp.Unix()})
+	user := who.User
+	if telegram {
+		user = "telegram:" + user
+	}
 	if h.d.DB != nil {
-		user := who.User
-		if telegram {
-			user = "telegram:" + user
-		}
 		if err := h.d.DB.RememberName(r.Context(), user, who.Name); err != nil {
 			log.Printf("name: %v", err)
 		}
+	}
+}
+
+func (h *handlers) appWake(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	user, err := h.appUser(r)
+	if err != nil {
+		writeAppErr(w, "unauthorized")
+		return
+	}
+	h.wakeAppCars(r.Context(), user)
+	w.WriteHeader(http.StatusNoContent)
+}
+
+func (h *handlers) wakeAppCars(ctx context.Context, user string) {
+	if h.d.Fleet != nil {
+		ctx, cancel := context.WithTimeout(ctx, 3*time.Second)
+		defer cancel()
+		h.d.Fleet.WakeOnAppLogin(ctx, user)
 	}
 }
 
@@ -98,6 +117,15 @@ func (h *handlers) appCars(w http.ResponseWriter, r *http.Request) {
 	for _, row := range rows {
 		car := h.appCar(r.Context(), user, row)
 		carID, _ := row["car_id"].(string)
+		minutes, until, err := h.d.DB.HoldSettings(r.Context(), carID, time.Now())
+		if err != nil {
+			writeStoreErr(w, err)
+			return
+		}
+		car["hold_minutes"] = minutes
+		if !until.IsZero() {
+			car["hold_until"] = until
+		}
 		actions, err := h.d.DB.Commands(r.Context(), carID, 50)
 		if err != nil {
 			writeStoreErr(w, err)
@@ -120,23 +148,25 @@ func (h *handlers) appCar(ctx context.Context, user string, row map[string]any) 
 	model, _ := h.d.DB.Model(ctx, carID)
 	title, _ := h.d.DB.Title(ctx, carID)
 	fp, _ := h.d.DB.Fingerprint(ctx, carID)
+	online := h.d.Fleet.Online(fp)
 	item := map[string]any{
 		"car_id":   carID,
 		"model":    model,
 		"title":    title,
 		"phase":    "waiting",
+		"online":   online,
 		"commands": appCommands(model),
+	}
+	if online {
+		item["phase"] = "online"
 	}
 	if vin := h.d.Fleet.CarVIN(fp); vin != "" {
 		item["vin"] = vin
 	}
 	body, err := h.d.Fleet.State(ctx, user, carID)
 	if err != nil {
-		item["online"] = false
 		return item
 	}
-	linked := h.d.Fleet.Linked(fp)
-	item["online"] = linked
 	updated, _ := body["updated_at"].(string)
 	if eventAt, ok := body["event_received_at"].(string); ok && eventAt != "" {
 		item["event_received_at"] = eventAt
@@ -144,9 +174,7 @@ func (h *handlers) appCar(ctx context.Context, user string, row map[string]any) 
 	if updated != "" {
 		item["updated_at"] = updated
 	}
-	if linked {
-		item["phase"] = "online"
-	} else if updated != "" {
+	if !online && updated != "" {
 		item["phase"] = "stale"
 	}
 	state, _ := body["state"].(map[string]any)
@@ -231,7 +259,9 @@ func (h *handlers) appCommand(w http.ResponseWriter, r *http.Request) {
 			Defrost  bool    `json:"defrost"`
 			Purifier bool    `json:"purifier"`
 		} `json:"air"`
-		Seat *struct {
+		RearDefrost        *bool `json:"rear_defrost"`
+		RearDefrostMinutes *int  `json:"rear_defrost_minutes"`
+		Seat               *struct {
 			LeftHeat  int    `json:"left_heat"`
 			RightHeat int    `json:"right_heat"`
 			LeftVent  int    `json:"left_vent"`
@@ -239,11 +269,12 @@ func (h *handlers) appCommand(w http.ResponseWriter, r *http.Request) {
 			Mode      string `json:"mode"`
 		} `json:"seat"`
 		Reserve *struct {
-			ID      string  `json:"task_id"`
-			Time    string  `json:"time"`
-			Weeks   string  `json:"weeks"`
-			Celsius float64 `json:"celsius"`
-			Active  bool    `json:"active"`
+			ID       string  `json:"task_id"`
+			Time     string  `json:"time"`
+			TimeZone string  `json:"time_zone"`
+			Weeks    string  `json:"weeks"`
+			Celsius  float64 `json:"celsius"`
+			Active   bool    `json:"active"`
 		} `json:"reserve"`
 	}
 	if err := readJSON(r, &body); err != nil {
@@ -262,7 +293,7 @@ func (h *handlers) appCommand(w http.ResponseWriter, r *http.Request) {
 	params := cmd.Params
 	label := cmd.Label
 	var requests []vehicle.Request
-	switch body.Code {
+	switch cmd.Code {
 	case "OpenAir":
 		if body.Air == nil {
 			break
@@ -277,6 +308,24 @@ func (h *handlers) appCommand(w http.ResponseWriter, r *http.Request) {
 		if err == nil {
 			label = vehicle.AirPhrase(body.Air.Celsius)
 		}
+	case "RearDefrostCtl":
+		if body.RearDefrost == nil {
+			http.Error(w, "обогрев заднего стекла", http.StatusBadRequest)
+			return
+		}
+		openOrClose := 0
+		if *body.RearDefrost {
+			openOrClose = 1
+		}
+		minutes := 10
+		if body.RearDefrostMinutes != nil {
+			minutes = *body.RearDefrostMinutes
+		}
+		if minutes < 5 || minutes > 30 {
+			http.Error(w, "время обогрева должно быть от 5 до 30 минут", http.StatusBadRequest)
+			return
+		}
+		params = map[string]any{"openOrClose": openOrClose, "runtime": minutes}
 	case "SeatHeating":
 		if body.Seat == nil {
 			http.Error(w, "сиденья", http.StatusBadRequest)
@@ -318,7 +367,7 @@ func (h *handlers) appCommand(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		params, err = vehicle.ReserveAir(vehicle.AirPlan{
-			ID: body.Reserve.ID, Time: body.Reserve.Time, Weeks: body.Reserve.Weeks,
+			ID: body.Reserve.ID, Time: body.Reserve.Time, TimeZone: body.Reserve.TimeZone, Weeks: body.Reserve.Weeks,
 			Celsius: body.Reserve.Celsius, Active: body.Reserve.Active,
 		})
 		label = "Расписание климата"

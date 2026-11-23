@@ -93,6 +93,15 @@ CREATE TABLE IF NOT EXISTS members (
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (max_user_id, car_id)
 );
+CREATE TABLE IF NOT EXISTS vehicle_holds (
+    car_id TEXT PRIMARY KEY,
+    max_user_id TEXT NOT NULL,
+    started_at TIMESTAMPTZ NOT NULL,
+    ends_at TIMESTAMPTZ NOT NULL,
+    next_at TIMESTAMPTZ NOT NULL,
+    FOREIGN KEY (max_user_id, car_id) REFERENCES members(max_user_id, car_id) ON DELETE CASCADE
+);
+ALTER TABLE vehicle_holds ADD COLUMN IF NOT EXISTS minutes INTEGER NOT NULL DEFAULT 0;
 CREATE TABLE IF NOT EXISTS pair_codes (
     code_hash TEXT PRIMARY KEY,
     car_id TEXT NOT NULL REFERENCES cars(id),

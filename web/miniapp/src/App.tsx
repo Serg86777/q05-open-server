@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type PointerEvent, type ReactNode, type TransitionEvent } from 'react';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type PointerEvent, type ReactNode, type TransitionEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { Button, CellList, CellSimple, Flex, Panel, Spinner, Typography } from '@maxhub/max-ui';
 import { PlaceMap } from './map';
@@ -67,6 +67,8 @@ type Car = {
   phase: 'online' | 'waiting' | 'stale';
   updated_at?: string;
   event_received_at?: string;
+  hold_until?: string;
+  hold_minutes?: number;
   state_changed_at?: Record<string, string>;
   vin?: string;
   soc?: number;
@@ -160,14 +162,17 @@ export function App() {
   const [until, setUntil] = useState('');
   const [cars, setCars] = useState<Car[]>([]);
   const [selected, setSelected] = useState('');
+  const [requestedCars, setRequestedCars] = useState<ReadonlySet<string>>(new Set());
+  const pendingReports = useRef(new Set<string>());
+  const [loadingCars, setLoadingCars] = useState(false);
   const [details, setDetails] = useState(false);
+  const [holdBusy, setHoldBusy] = useState(false);
   const [mapOpen, setMapOpen] = useState(false);
   const [mapZoom, setMapZoom] = useState(17);
   const [draft, setDraft] = useState<number | null>(null);
   const [fan, setFan] = useState<number | null>(null);
   const [minutes, setMinutes] = useState(10);
   const [defrost, setDefrost] = useState<boolean | null>(null);
-  const [purifier, setPurifier] = useState(false);
   const [schedule, setSchedule] = useState(false);
   const [seatDraft, setSeatDraft] = useState<SeatLevels | null>(null);
   const [sending, setSending] = useState(false);
@@ -179,6 +184,7 @@ export function App() {
   const [menuOpen, setMenuOpen] = useState(false);
   const [journal, setJournal] = useState<'commands' | 'people' | 'trips' | 'charges' | null>(null);
   const previewLock = preview && new URLSearchParams(window.location.search).get('lock') === '1';
+  const previewLoadingStatus = preview && new URLSearchParams(window.location.search).get('loading-status') === '1';
   const overlay = menuOpen || accountOpen || details || mapOpen || journal != null || schedule;
 
   useEffect(() => {
@@ -317,7 +323,9 @@ export function App() {
   }, [initData, previewLock]);
 
   const askCar = useCallback((carID: string) => {
-    if (preview || !carID) return;
+    if (preview || !carID || pendingReports.current.has(carID)) return;
+    pendingReports.current.add(carID);
+    setRequestedCars(new Set(pendingReports.current));
     void appFetch('/app/api/refresh', {
       method: 'POST',
       credentials: 'same-origin',
@@ -325,6 +333,9 @@ export function App() {
       body: JSON.stringify({ car_id: carID }),
     }).catch(() => {
       /* the list keeps the last report until the car answers */
+    }).finally(() => {
+      pendingReports.current.delete(carID);
+      setRequestedCars(new Set(pendingReports.current));
     });
   }, []);
 
@@ -417,11 +428,13 @@ export function App() {
     async function tick() {
       if (!alive || busy || document.hidden) return;
       busy = true;
+      setLoadingCars(true);
       try {
         await refreshCars();
       } catch {
         /* keep the last state until the next tick */
       } finally {
+        if (alive) setLoadingCars(false);
         busy = false;
       }
     }
@@ -434,6 +447,7 @@ export function App() {
     document.addEventListener('visibilitychange', onVisible);
     return () => {
       alive = false;
+      setLoadingCars(false);
       window.clearInterval(timer);
       document.removeEventListener('visibilitychange', onVisible);
     };
@@ -446,15 +460,44 @@ export function App() {
 
   const car = cars.find((item) => item.car_id === selected) ?? cars[0];
 
+  const loadingStatus = previewLoadingStatus || loadingCars || (car != null && requestedCars.has(car.car_id));
+  const online = car?.online === true;
+  const controlsDisabled = !online || sending;
+  const holdUntil = car?.hold_until;
+  const holding = Boolean(holdUntil && Date.parse(holdUntil) > Date.now());
+
+  async function changeHold(carID: string, minutes: number) {
+    if (preview || holdBusy) return;
+    setHoldBusy(true);
+    try {
+      const response = minutes === 0
+        ? await appFetch(`/app/api/hold?car_id=${encodeURIComponent(carID)}`, { method: 'DELETE' })
+        : await appFetch('/app/api/hold', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ car_id: carID, minutes }),
+          });
+      if (!response.ok) throw new Error('hold request failed');
+      const until = minutes === 0 ? undefined : (await response.json() as { hold_until?: string }).hold_until;
+      setCars((current) => current.map((item) => item.car_id === carID ? { ...item, hold_minutes: minutes, hold_until: until } : item));
+    } catch {
+      pushToast(false, 'Не удалось сохранить настройку удержания');
+    } finally {
+      setHoldBusy(false);
+    }
+  }
+
   async function send(
     command: Command,
     air?: AirSettings,
     extra?: {
+      rear_defrost?: boolean;
+      rear_defrost_minutes?: number;
       seat?: { left_heat: number; right_heat: number; left_vent: number; right_vent: number; mode: 'heat' | 'vent' };
-      reserve?: { task_id: string; time: string; weeks: string; celsius: number; active: boolean };
+      reserve?: { task_id: string; time: string; time_zone: string; weeks: string; celsius: number; active: boolean };
     },
   ) {
-    if (!car || sendingRef.current) return false;
+    if (!car?.online || sendingRef.current) return false;
     sendingRef.current = true;
     setSending(true);
     try {
@@ -462,7 +505,7 @@ export function App() {
         method: 'POST',
         credentials: 'same-origin',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ car_id: car.car_id, code: command.code, air, seat: extra?.seat, reserve: extra?.reserve }),
+        body: JSON.stringify({ car_id: car.car_id, code: command.code, air, ...extra }),
       });
       if (res.status === 401) {
         setPhase('expired');
@@ -491,7 +534,6 @@ export function App() {
     }
   }
 
-  const openWindow = car && find(car, 'OpenWindow');
   const ventWindow = car && find(car, 'WindowSlit');
   const closeWindow = car && find(car, 'CloseWindow');
   const search = car && find(car, 'RemoteSearchCar');
@@ -501,24 +543,26 @@ export function App() {
   const lock = car && find(car, 'LockDoor');
   const airOn = car && find(car, 'OpenAir');
   const airOff = car && find(car, 'CloseAir');
+  const rearDefrost = car && find(car, 'RearDefrostCtl');
   const reported = shownSetpoint(car?.climate_set);
   const setpoint = draft ?? reported ?? 23;
   const fanLevel = fan ?? (typeof car?.climate_fan === 'number' ? car.climate_fan : 1);
   const defrostOn = defrost ?? Boolean(car?.defrost);
   const glass = windowState(car?.windows);
-  const trunk = flagState(car?.trunk_open, 'открыт', 'закрыт');
-  const lockSide: Side = car?.locked === true ? 'close' : car?.locked === false ? 'open' : null;
+  const unlockNext = car?.locked === true;
+  const openTrunkNext = car?.trunk_open === false;
+  const ventNext = glass === 'close';
   const climate = flagState(car?.climate_on, 'включён', 'выключен');
   const outsideTemp = car?.outside_c === 25 && car.ignition_on !== true ? undefined : car?.outside_c;
   const point = typeof car?.lat === 'number' && typeof car?.lng === 'number';
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     return () => {
       if (climateTimer.current != null) window.clearTimeout(climateTimer.current);
       climateTimer.current = null;
       climatePending.current = null;
     };
-  }, [car?.car_id]);
+  }, [car?.car_id, online]);
 
   useEffect(() => {
     setDraft(null);
@@ -540,8 +584,8 @@ export function App() {
     if (seatDraft && sameSeats(seatDraft, reportedSeats)) setSeatDraft(null);
   }, [seatDraft, reportedSeats]);
 
-  function airBody(celsius: number, nextFan = fanLevel, nextDefrost = defrostOn, nextPurifier = purifier, nextMinutes = minutes) {
-    return { celsius, fan: nextFan, minutes: nextMinutes, defrost: nextDefrost, purifier: nextPurifier };
+  function airBody(celsius: number): AirSettings {
+    return { celsius, fan: fanLevel, minutes, defrost: defrostOn, purifier: false };
   }
 
   function cancelClimate() {
@@ -590,11 +634,6 @@ export function App() {
     if (car?.climate_on && airOn && !sending) queueClimate({ defrost: next });
   }
 
-  function applyPurifier(next: boolean) {
-    setPurifier(next);
-    if (car?.climate_on && airOn && !sending) queueClimate({ purifier: next });
-  }
-
   function applySeats(next: SeatLevels, label: string, mode: 'heat' | 'vent') {
     if (car?.climate_on !== true || sending) return;
     setSeatDraft(next);
@@ -617,12 +656,19 @@ export function App() {
     void send(
       { code: 'ReserveOpenAir', label: 'Расписание климата' },
       undefined,
-      { reserve: { task_id: task.id, time: task.time, weeks: task.weeks, celsius: task.celsius, active: task.active } },
+      { reserve: {
+        task_id: task.id,
+        time: task.time,
+        time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone,
+        weeks: task.weeks,
+        celsius: task.celsius,
+        active: task.active,
+      } },
     );
   }
 
   return (
-    <Panel mode="secondary" className="shell">
+    <Panel mode="secondary" className="shell box-border mx-auto min-h-dvh w-full max-w-[480px] overflow-x-clip px-4 pt-3 pb-[calc(20px+env(safe-area-inset-bottom))]">
       {phase === 'loading' && (
         <Flex justify="center">
           <Spinner size={24} appearance="themed" />
@@ -641,7 +687,7 @@ export function App() {
         <LockGate name={name || 'Павел'} id={userID || '42'} lockFor={lockFor} onSubmit={submitPin} />
       )}
       {phase === 'ready' && cars.length === 0 && (
-        <div className="screen">
+        <div className="flex min-w-0 max-w-full animate-[rise_0.35s_ease] flex-col gap-3 *:min-w-0 *:max-w-full">
           <header className="who">
             <div className="who-row">
               <button type="button" className="menu-btn" aria-label="Меню" onClick={() => setMenuOpen(true)} />
@@ -659,7 +705,7 @@ export function App() {
         </div>
       )}
       {phase === 'ready' && car && (
-        <div className="screen">
+        <div className="flex min-w-0 max-w-full animate-[rise_0.35s_ease] flex-col gap-3 *:min-w-0 *:max-w-full">
           <header className="who">
             <div className="who-row">
               <button type="button" className="menu-btn" aria-label="Меню" onClick={() => setMenuOpen(true)} />
@@ -672,11 +718,19 @@ export function App() {
             </div>
           </header>
 
-          <div className="split">
+          <div className="grid w-full min-w-0 max-w-full grid-cols-[minmax(0,3fr)_minmax(0,2fr)] gap-2.5 overflow-hidden *:min-w-0 *:max-w-full">
             <button type="button" className="car-card" onClick={() => setDetails(true)}>
               <div className="car-top">
                 <strong className="model">{carName(car)}</strong>
-                <span className={car.phase === 'online' ? 'pill' : 'pill wait'}>{phaseLabel(car)}</span>
+                <span className="car-status">
+                  <span
+                    className={loadingStatus ? 'car-status-loading visible' : 'car-status-loading'}
+                    role="img"
+                    aria-label="Запрашиваем состояние"
+                    aria-hidden={!loadingStatus}
+                  />
+                  <span className={car.phase === 'online' ? 'pill' : 'pill wait'}>{phaseLabel(car)}</span>
+                </span>
               </div>
               <b className="soc">{typeof car.soc === 'number' ? `${Math.round(car.soc)}%` : '—'}</b>
               <span className={car.charging ? 'bar charging' : 'bar'} aria-hidden="true">
@@ -691,10 +745,12 @@ export function App() {
               )}
               <p className="car-meta">
                 {typeof car.range_km === 'number' && <span>{Math.round(car.range_km)} км</span>}
-                {car.vin && <span>VIN {car.vin}</span>}
+                {car.vin && <span className="ml-auto text-right">VIN {car.vin}</span>}
               </p>
-              <span className="report-time">{reportTime(car.updated_at)}</span>
-              <span className="report-time">{eventTime(car.event_received_at)}</span>
+              <span className="car-times justify-between self-stretch">
+                <CarTimestamp kind="report" value={car.updated_at} />
+                <CarTimestamp kind="event" value={car.event_received_at} />
+              </span>
             </button>
             {point ? (
               <div className="map-card">
@@ -718,81 +774,44 @@ export function App() {
 
           <Board lines={notices(car)} />
 
-          {(unlock || lock || openTrunk || closeTrunk || openWindow || ventWindow || closeWindow) && (
-            <div className="trio">
+          {(unlock || lock || openTrunk || closeTrunk || ventWindow || closeWindow) && (
+            <div className="mx-auto grid w-[max(calc(80%+16px),290px)] min-w-0 max-w-full auto-cols-fr grid-flow-col gap-4">
               {(unlock || lock) && (
-                <section className="block compact">
-                  <div className="block-head">
-                    <Typography.Text variant="body-strong">Замок</Typography.Text>
-                  </div>
-                  <StatusPair
-                    openLabel="Открыть"
-                    closeLabel="Закрыть"
-                    current={lockSide}
-                    disabled={sending}
-                    onOpen={unlock ? () => void send(unlock) : undefined}
-                    onClose={lock ? () => void send(lock) : undefined}
-                  />
-                </section>
+                <AccessButton
+                  label="Замок"
+                  icon={unlockNext ? 'lock' : car?.locked === false ? 'unlock' : 'unknown'}
+                  action={unlockNext ? 'Открыть' : 'Закрыть'}
+                  command={unlockNext ? unlock : lock}
+                  disabled={controlsDisabled}
+                  onCommand={send}
+                />
               )}
               {(openTrunk || closeTrunk) && (
-                <section className="block compact">
-                  <div className="block-head">
-                    <Typography.Text variant="body-strong">Багажник</Typography.Text>
-                  </div>
-                  <StatusPair
-                    openLabel="Открыть"
-                    closeLabel="Закрыть"
-                    current={trunk.current}
-                    disabled={sending}
-                    onOpen={openTrunk ? () => void send(openTrunk) : undefined}
-                    onClose={closeTrunk ? () => void send(closeTrunk) : undefined}
-                  />
-                </section>
+                <AccessButton
+                  label="Багажник"
+                  icon={openTrunkNext ? 'trunk' : car?.trunk_open === true ? 'trunk-open' : 'unknown'}
+                  action={openTrunkNext ? 'Открыть' : 'Закрыть'}
+                  command={openTrunkNext ? openTrunk : closeTrunk}
+                  disabled={controlsDisabled}
+                  onCommand={send}
+                  hold
+                />
               )}
-              {(openWindow || ventWindow || closeWindow) && (
-                <section className="block compact">
-                  <div className="block-head">
-                    <Typography.Text variant="body-strong">Окна</Typography.Text>
-                  </div>
-                  <div className="status-pair">
-                    {openWindow && (
-                      <PairButton
-                        hold
-                        label="Открыть"
-                        state={glass.current === 'open' ? glass.text : ''}
-                        active={glass.current === 'open'}
-                        disabled={sending}
-                        onPress={() => void send(openWindow)}
-                      />
-                    )}
-                    {ventWindow && (
-                      <PairButton
-                        hold
-                        label="Проветрить"
-                        state={glass.current === 'vent' ? glass.text : ''}
-                        active={glass.current === 'vent'}
-                        disabled={sending}
-                        onPress={() => void send(ventWindow)}
-                      />
-                    )}
-                    {closeWindow && (
-                      <PairButton
-                        hold
-                        label="Закрыть"
-                        state={glass.current === 'close' ? glass.text : ''}
-                        active={glass.current === 'close'}
-                        disabled={sending}
-                        onPress={() => void send(closeWindow)}
-                      />
-                    )}
-                  </div>
-                </section>
+              {(ventWindow || closeWindow) && (
+                <AccessButton
+                  label="Окна"
+                  icon={glass === 'vent' ? 'windows-vent' : glass === 'open' ? 'windows-open' : ventNext ? 'windows' : 'unknown'}
+                  action={ventNext ? 'Проветрить' : 'Закрыть'}
+                  command={ventNext ? ventWindow : closeWindow}
+                  disabled={controlsDisabled}
+                  onCommand={send}
+                  hold
+                />
               )}
             </div>
           )}
 
-          {(airOn || airOff || reported != null || typeof car.cabin_c === 'number' || typeof outsideTemp === 'number') && (
+          {(airOn || airOff || rearDefrost || reported != null || typeof car.cabin_c === 'number' || typeof outsideTemp === 'number') && (
             <section className="block climate">
               <div className="block-head">
                 <Typography.Text variant="body-strong">Климат</Typography.Text>
@@ -807,7 +826,7 @@ export function App() {
                 openState="включён"
                 closeState="выключен"
                 current={climate.current}
-                disabled={sending}
+                disabled={controlsDisabled}
                 onOpen={airOn ? () => { cancelClimate(); void send(airOn, airBody(Math.max(18, setpoint))); } : undefined}
                 onClose={airOff ? () => { cancelClimate(); void send(airOff); } : undefined}
               />
@@ -816,7 +835,7 @@ export function App() {
                   type="button"
                   className="round"
                   aria-label="Холоднее"
-                  disabled={!airOn || sending || setpoint <= 18}
+                  disabled={!airOn || controlsDisabled || setpoint <= 18}
                   onClick={() => applyTemp(setpoint - 0.5)}
                 >
                   −
@@ -829,7 +848,7 @@ export function App() {
                   type="button"
                   className="round"
                   aria-label="Теплее"
-                  disabled={!airOn || sending || setpoint >= 32.5}
+                  disabled={!airOn || controlsDisabled || setpoint >= 32.5}
                   onClick={() => applyTemp(setpoint + 0.5)}
                 >
                   +
@@ -837,12 +856,12 @@ export function App() {
               </div>
               <div className="air-line">
                 <span>Обдув</span>
-                <div className="stepper">
-                  <button type="button" aria-label="Слабее" disabled={sending || fanLevel <= 1} onClick={() => applyFan(fanLevel - 1)}>
+                <div className="stepper items-center">
+                  <button type="button" aria-label="Слабее" disabled={controlsDisabled || fanLevel <= 1} onClick={() => applyFan(fanLevel - 1)}>
                     −
                   </button>
                   <b>{fanLevel}</b>
-                  <button type="button" aria-label="Сильнее" disabled={sending || fanLevel >= 8} onClick={() => applyFan(fanLevel + 1)}>
+                  <button type="button" aria-label="Сильнее" disabled={controlsDisabled || fanLevel >= 8} onClick={() => applyFan(fanLevel + 1)}>
                     +
                   </button>
                 </div>
@@ -851,25 +870,42 @@ export function App() {
                 <span>Время</span>
                 <div className="chips">
                   {[10, 15, 20, 30].map((value) => (
-                    <button key={value} type="button" className={minutes === value ? 'on' : ''} disabled={sending} onClick={() => applyMinutes(value)}>
+                    <button key={value} type="button" className={minutes === value ? 'on' : ''} disabled={controlsDisabled} onClick={() => applyMinutes(value)}>
                       {value}
                     </button>
                   ))}
                 </div>
               </div>
               <div className="air-line">
-                <span>Стекло</span>
-                <button type="button" className={defrostOn ? 'chip on' : 'chip'} disabled={sending} onClick={() => applyDefrost(!defrostOn)}>
-                  {defrostOn ? 'обогрев' : 'выкл'}
-                </button>
+                <span>Переднее стекло</span>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-label="Обогрев переднего стекла"
+                  aria-checked={defrostOn}
+                  className={defrostOn ? 'switch on' : 'switch'}
+                  disabled={controlsDisabled}
+                  onClick={() => applyDefrost(!defrostOn)}
+                />
               </div>
-              <div className="air-line">
-                <span>Очиститель</span>
-                <button type="button" className={purifier ? 'chip on' : 'chip'} disabled={sending} onClick={() => applyPurifier(!purifier)}>
-                  {purifier ? 'вкл' : 'выкл'}
-                </button>
-              </div>
-              <button type="button" className="air-line plan-open" onClick={() => { setSchedule(true); tap('light'); }}>
+              {rearDefrost && (
+                <div className="air-line">
+                  <span>Заднее стекло</span>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-label="Обогрев заднего стекла"
+                    aria-checked={car.rear_defrost === true}
+                    className={car.rear_defrost ? 'switch on' : 'switch'}
+                    disabled={controlsDisabled}
+                    onClick={() => void send(rearDefrost, undefined, {
+                      rear_defrost: car.rear_defrost !== true,
+                      rear_defrost_minutes: minutes,
+                    })}
+                  />
+                </div>
+              )}
+              <button type="button" className="air-line plan-open" disabled={controlsDisabled} onClick={() => { setSchedule(true); tap('light'); }}>
                 <span>Расписание</span>
                 <b>3 задачи</b>
               </button>
@@ -884,12 +920,12 @@ export function App() {
                   {car.climate_on === true ? '3 уровня' : 'Включите климат'}
                 </Typography.Text>
               </div>
-              <SeatControls levels={seats} disabled={sending || car.climate_on !== true} onChange={applySeats} />
+              <SeatControls levels={seats} disabled={controlsDisabled || car.climate_on !== true} onChange={applySeats} />
             </section>
           )}
 
           {search && (
-            <HoldButton disabled={sending} onHold={() => void send(search)}>
+            <HoldButton disabled={controlsDisabled} onHold={() => void send(search)}>
               <span className="face">Погудеть</span>
             </HoldButton>
           )}
@@ -901,7 +937,7 @@ export function App() {
       <ToastStack items={toasts} />
 
       {schedule && car && createPortal(
-        <ScheduleSheet carID={car.car_id} disabled={sending} onClose={() => setSchedule(false)} onCommit={applyPlan} />,
+        <ScheduleSheet carID={car.car_id} disabled={controlsDisabled} onClose={() => setSchedule(false)} onCommit={applyPlan} />,
         overlayRoot(),
       )}
 
@@ -909,6 +945,22 @@ export function App() {
         <div className="sheet-back" onPointerDown={(event) => event.target === event.currentTarget && setDetails(false)}>
         <div className="sheet details" role="dialog" aria-label="Состояние" onPointerDown={(event) => event.stopPropagation()}>
           <Typography.Text variant="title">Состояние</Typography.Text>
+          <label className="hold-duration">
+            Автоудержание связи
+            <select
+              value={car.hold_minutes ?? 0}
+              disabled={holdBusy || preview}
+              onChange={(event) => void changeHold(car.car_id, Number(event.target.value))}
+            >
+              <option value={0}>Выключено</option>
+              {[...new Set([5, 15, 30, 60, car.hold_minutes || 15])].sort((a, b) => a - b).map((minutes) => (
+                <option key={minutes} value={minutes}>{minutes} мин</option>
+              ))}
+            </select>
+          </label>
+          {holding && holdUntil && (
+            <CellSimple title="Удержание активно" after={`До ${new Date(holdUntil).toLocaleTimeString('ru', { hour: '2-digit', minute: '2-digit' })}`} />
+          )}
           <CellList mode="island">
             <CellSimple height="compact" title="Малая батарея" subtitle="бортовая сеть" after={volts(car.aux_v)} />
             <CellSimple height="compact" title="Тяговая батарея" after={volts(car.pack_v)} />
@@ -1144,6 +1196,63 @@ function ToastStack({ items }: { items: ToastItem[] }) {
   );
 }
 
+const accessIcons = {
+  lock: 'M7 10V7a5 5 0 0 1 10 0v3 M6 10h12a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1 M12 14v2',
+  unlock: 'M7 10V7a5 5 0 0 1 9.6-2 M6 10h12a1 1 0 0 1 1 1v8a1 1 0 0 1-1 1H6a1 1 0 0 1-1-1v-8a1 1 0 0 1 1-1 M12 14v2',
+  trunk: 'M3 17v-5l3-5h12l3 5v5H3Zm0 0v2m18-2v2M3 12h18M7 15h2m6 0h2',
+  'trunk-open': 'M3 17v-5h18v5H3Zm0 0v2m18-2v2M3 12l3-5 12-4M7 15h2m6 0h2',
+  windows: 'M3 18l2-7 6-5h9a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H3Z',
+  'windows-vent': 'M3 18l2-7 6-5h9a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H3Zm3-7h15',
+  'windows-open': 'M3 18l2-7 6-5h9a1 1 0 0 1 1 1v10a1 1 0 0 1-1 1H3Zm1-3h17',
+  unknown: 'M9 8a3 3 0 1 1 5 2.3c-1.3 1-2 1.7-2 3.7m0 4h.01',
+};
+
+function AccessButton({
+  label,
+  icon,
+  action,
+  command,
+  disabled,
+  onCommand,
+  hold = false,
+}: {
+  label: string;
+  icon: keyof typeof accessIcons;
+  action: string;
+  command?: Command;
+  disabled: boolean;
+  onCommand: (command: Command) => Promise<boolean>;
+  hold?: boolean;
+}) {
+  const className = 'relative isolate flex min-h-[102px] min-w-0 flex-col items-center justify-center gap-1 overflow-hidden rounded-[20px] border border-solid border-(--card-border) bg-(--background-card) px-1.5 py-3 font-[inherit] text-(--text-primary) focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-(--text-themed) enabled:cursor-pointer';
+  const actionText = command ? action : 'Недоступно';
+  const description = `${label}. ${actionText}.${hold && command ? ' Удерживайте кнопку.' : ''}`;
+  const face = (
+    <span className="relative z-10 flex flex-col items-center gap-1 leading-tight">
+      <svg className="mb-1 size-5 text-(--text-themed)" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        <path d={accessIcons[icon]} />
+      </svg>
+      <span className="text-sm font-semibold">{label}</span>
+      <span className="mt-1 text-xs font-semibold text-(--text-themed)">{actionText}</span>
+    </span>
+  );
+  const onPress = () => { if (command) void onCommand(command); };
+  const inactive = disabled || !command;
+
+  if (hold) {
+    return (
+      <HoldButton key={command?.code} className={className} label={description} disabled={inactive} onHold={onPress}>
+        {face}
+      </HoldButton>
+    );
+  }
+  return (
+    <button type="button" className={className} aria-label={description} disabled={inactive} onClick={onPress}>
+      {face}
+    </button>
+  );
+}
+
 function StatusPair({
   openLabel,
   closeLabel,
@@ -1151,7 +1260,6 @@ function StatusPair({
   closeState = '',
   current,
   disabled,
-  hold,
   onOpen,
   onClose,
 }: {
@@ -1161,7 +1269,6 @@ function StatusPair({
   closeState?: string;
   current: Side;
   disabled: boolean;
-  hold?: boolean;
   onOpen?: () => void;
   onClose?: () => void;
 }) {
@@ -1172,7 +1279,6 @@ function StatusPair({
         state={current === 'open' ? openState : ''}
         active={current === 'open'}
         disabled={disabled || !onOpen}
-        hold={hold}
         onPress={onOpen}
       />
       <PairButton
@@ -1180,7 +1286,6 @@ function StatusPair({
         state={current === 'close' ? closeState : ''}
         active={current === 'close'}
         disabled={disabled || !onClose}
-        hold={hold}
         onPress={onClose}
       />
     </div>
@@ -1192,14 +1297,12 @@ function PairButton({
   state,
   active,
   disabled,
-  hold,
   onPress,
 }: {
   label: string;
   state: string;
   active: boolean;
   disabled: boolean;
-  hold?: boolean;
   onPress?: () => void;
 }) {
   const face = (
@@ -1208,29 +1311,18 @@ function PairButton({
       {state ? <small>{state}</small> : null}
     </span>
   );
-  if (!hold) {
-    return (
-      <Button
-        stretched
-        size="medium"
-        variant="secondary"
-        className={active ? 'is-current' : undefined}
-        aria-pressed={active}
-        disabled={disabled}
-        onClick={onPress}
-      >
-        {face}
-      </Button>
-    );
-  }
   return (
-    <HoldButton
+    <Button
+      stretched
+      size="medium"
+      variant="secondary"
+      className={active ? 'is-current' : undefined}
+      aria-pressed={active}
       disabled={disabled}
-      pressed={active}
-      onHold={onPress ?? (() => undefined)}
+      onClick={onPress}
     >
       {face}
-    </HoldButton>
+    </Button>
   );
 }
 
@@ -1239,11 +1331,15 @@ function HoldButton({
   pressed,
   onHold,
   children,
+  className,
+  label,
 }: {
   disabled: boolean;
   pressed?: boolean;
   onHold: () => void;
   children: ReactNode;
+  className?: string;
+  label?: string;
 }) {
   const timer = useRef<number | null>(null);
   const [armed, setArmed] = useState(false);
@@ -1254,16 +1350,21 @@ function HoldButton({
     setArmed(false);
   }
 
-  useEffect(() => stop, []);
+  useLayoutEffect(() => stop, [disabled]);
 
   function start(event: PointerEvent<HTMLButtonElement>) {
     if (disabled) return;
-    stop();
+    if (event.button !== 0) return;
     try {
       event.currentTarget.setPointerCapture(event.pointerId);
     } catch {
       /* the timer still covers the hold when capture is unavailable */
     }
+    arm();
+  }
+
+  function arm() {
+    if (timer.current !== null) return;
     setArmed(true);
     timer.current = window.setTimeout(() => {
       timer.current = null;
@@ -1273,23 +1374,30 @@ function HoldButton({
     }, 1000);
   }
 
-  return (
-    <Button
-      stretched
-      size="medium"
-      variant="secondary"
-      className={pressed ? `is-current holdable${armed ? ' arming' : ''}` : `holdable${armed ? ' arming' : ''}`}
-      aria-pressed={pressed}
-      disabled={disabled}
-      onPointerDown={start}
-      onPointerUp={stop}
-      onPointerCancel={stop}
-      onContextMenu={(event) => event.preventDefault()}
-      onClick={(event) => event.preventDefault()}
-    >
-      {children}
-    </Button>
-  );
+  const props: ButtonHTMLAttributes<HTMLButtonElement> = {
+    className: [className, pressed && 'is-current', 'holdable', armed && 'arming'].filter(Boolean).join(' '),
+    'aria-label': label,
+    'aria-pressed': pressed,
+    disabled,
+    onPointerDown: start,
+    onPointerUp: stop,
+    onPointerCancel: stop,
+    onLostPointerCapture: stop,
+    onBlur: stop,
+    onKeyDown: (event) => {
+      if (event.key !== ' ' && event.key !== 'Enter') return;
+      event.preventDefault();
+      if (!event.repeat && !disabled) arm();
+    },
+    onKeyUp: (event) => {
+      if (event.key === ' ' || event.key === 'Enter') stop();
+    },
+    onContextMenu: (event) => event.preventDefault(),
+    onClick: (event) => event.preventDefault(),
+  };
+
+  if (className) return <button type="button" {...props}>{children}</button>;
+  return <Button stretched size="medium" variant="secondary" {...props}>{children}</Button>;
 }
 
 function Tyre({ label, value, warning }: { label: string; value?: number | null; warning?: number | null }) {
@@ -1321,13 +1429,13 @@ function flagState(value: boolean | undefined, on: string, off: string) {
   return { text: 'нет данных', current: null as Side };
 }
 
-function windowState(windows?: Sides) {
+function windowState(windows?: Sides): Side {
   const values = [windows?.driver, windows?.passenger, windows?.rear_left, windows?.rear_right];
   const degrees = values.filter((value): value is number => typeof value === 'number' && value >= 0 && value <= 100);
-  if (!windows || degrees.length === 0) return { text: 'нет данных', current: null as Side };
-  if (degrees.some((value) => value === 100)) return { text: 'открыты', current: 'open' as Side };
-  if (degrees.some((value) => value > 0)) return { text: 'приоткрыты', current: 'vent' as Side };
-  return { text: 'закрыты', current: 'close' as Side };
+  if (degrees.length === 0) return null;
+  if (degrees.some((value) => value === 100)) return 'open';
+  if (degrees.some((value) => value > 0)) return 'vent';
+  return 'close';
 }
 
 function notices(car: Car) {
@@ -1406,16 +1514,22 @@ function phaseLabel(car: Car) {
   return 'Ожидание';
 }
 
-function reportTime(updatedAt?: string) {
-  const when = updatedAt ? new Date(updatedAt) : null;
-  if (!when || Number.isNaN(when.getTime())) return 'Данных пока нет';
-  return `Последний отчёт: ${when.toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })}`;
-}
-
-function eventTime(receivedAt?: string) {
-  const when = receivedAt ? new Date(receivedAt) : null;
-  if (!when || Number.isNaN(when.getTime())) return 'Событий пока нет';
-  return `Событие получено: ${when.toLocaleString('ru-RU', { day: '2-digit', month: '2-digit', year: 'numeric', hour: '2-digit', minute: '2-digit' })}`;
+function CarTimestamp({ kind, value }: { kind: 'report' | 'event'; value?: string }) {
+  const report = kind === 'report';
+  const label = report ? 'Последний отчёт' : 'Событие получено';
+  const date = value ? new Date(value) : null;
+  const when = date && !Number.isNaN(date.getTime()) ? date : null;
+  const day = when?.toLocaleDateString('ru-RU', { day: '2-digit', month: '2-digit' });
+  const time = when?.toLocaleTimeString('ru-RU', { hour: '2-digit', minute: '2-digit' });
+  const description = when ? `${label}: ${when.toLocaleDateString('ru-RU')} ${time}` : `${label}: данных пока нет`;
+  return (
+    <span className="car-time" title={description} role="img" aria-label={description}>
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true">
+        {report ? <path d="M4 2h6l2 2v10H4zM6 7h4M6 10h4" /> : <path d="M9 2 4 9h4l-1 5 5-7H8z" />}
+      </svg>
+      {when ? <time dateTime={when.toISOString()}>{day} {time}</time> : '—'}
+    </span>
+  );
 }
 
 function volts(value?: number) {
@@ -1469,7 +1583,6 @@ const sampleCar: Car = {
   windows: { driver: 0, passenger: 0, rear_left: 0, rear_right: 0 },
   tyres_kpa: { fl: 211, fr: 216, rl: 211, rr: 211 },
   commands: [
-    { code: 'OpenWindow', label: 'Открыть окна' },
     { code: 'WindowSlit', label: 'Проветрить окна' },
     { code: 'CloseWindow', label: 'Закрыть окна' },
     { code: 'UnlockDoor', label: 'Открыть двери' },
@@ -1477,6 +1590,7 @@ const sampleCar: Car = {
     { code: 'RemoteSearchCar', label: 'Погудеть' },
     { code: 'OpenAir', label: 'Климат 23°' },
     { code: 'CloseAir', label: 'Выключить климат' },
+    { code: 'RearDefrostCtl', label: 'Обогрев заднего стекла' },
     { code: 'OpenTrunk', label: 'Открыть багажник' },
     { code: 'CloseTrunk', label: 'Закрыть багажник' },
   ],

@@ -96,6 +96,9 @@ func main() {
 		log.Fatal(err)
 	}
 	go mqttSrv.Serve(ln)
+	if fleetSvc != nil {
+		go fleetSvc.RunHolds(context.Background())
+	}
 	startIssue(cfg, cert)
 	log.Printf("mqtt %s topic %s", cfg.Listen, cfg.CommandTopic)
 	log.Printf("http %s", cfg.HTTP)

@@ -130,6 +130,10 @@ type Membership struct {
 
 // Store is the production database. Memory is the stand-in used by tests.
 type Store interface {
+	SetHoldMinutes(ctx context.Context, user, carID string, minutes int, now time.Time) error
+	ActivateHold(ctx context.Context, carID string, now time.Time) (Hold, error)
+	HoldSettings(ctx context.Context, carID string, now time.Time) (int, time.Time, error)
+	ClaimHolds(ctx context.Context, now, since time.Time) ([]Hold, error)
 	Enroll(ctx context.Context, fingerprint string) (carID, code string, err error)
 	Lookup(ctx context.Context, code string) (carID, fingerprint string, err error)
 	Pair(ctx context.Context, code, maxUserID string) (carID, fingerprint string, err error)

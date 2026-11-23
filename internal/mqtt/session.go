@@ -38,6 +38,7 @@ type Session struct {
 	Role       string
 	ID         string
 	Version    byte
+	keepAlive  uint16
 	Conn       net.Conn
 	Topics     map[string]byte
 	Mu         sync.Mutex
@@ -115,6 +116,7 @@ func ParseReplies(plain []byte) []CommandReply {
 		Code         *int   `json:"code"`
 		Success      *bool  `json:"success"`
 		CommandCode  string `json:"command_code"`
+		StrategyCode string `json:"strategy_code"`
 		Msg          string `json:"msg"`
 		ServiceReqID string `json:"service_req_id"`
 	}
@@ -123,6 +125,9 @@ func ParseReplies(plain []byte) []CommandReply {
 	}
 	var replies []CommandReply
 	for _, row := range rows {
+		if row.CommandCode == "" && row.StrategyCode == "ReserveOpenAir" && row.ServiceReqID != "" {
+			row.CommandCode = row.StrategyCode
+		}
 		if row.CommandCode == "" || (row.Code == nil && row.Success == nil) {
 			continue
 		}

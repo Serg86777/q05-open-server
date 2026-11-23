@@ -272,12 +272,27 @@ func (s *Service) answerLogin(sess *mqtt.Session, topic string, msg protocol.Mes
 		sess.Logf("login reply: %v", err)
 		return
 	}
-	sess.Mu.Lock()
-	sess.SessionKey = key
-	sess.Mu.Unlock()
+	replied := false
 	for _, dest := range mqtt.ReplyTopics(sess, topic) {
 		if err := s.MQTT.PublishTo(sess, dest, body); err != nil {
 			sess.Logf("login reply %s: %v", dest, err)
+		} else {
+			replied = true
+		}
+	}
+	if !replied {
+		return
+	}
+	sess.Mu.Lock()
+	firstLogin := sess.SessionKey == ""
+	carID := sess.CarID
+	sess.SessionKey = key
+	sess.Mu.Unlock()
+	if firstLogin && carID != "" && s.MQTT.SessionByFP(sess.FP) == sess {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		if err := s.activateHold(ctx, carID); err != nil {
+			sess.Logf("activate vehicle hold: %v", err)
 		}
 	}
 }
@@ -442,7 +457,8 @@ func (s *Service) command(ctx context.Context, user, carID, actionID string, req
 		return nil, err
 	}
 	s.mu.Lock()
-	allowIDLess = allowIDLess && !s.uncertainReplies[carID][command]
+	// Automatic wake-ups can produce replies while a manual wake-up is pending.
+	allowIDLess = allowIDLess && command != vehicle.RemoteWakeUp && !s.uncertainReplies[carID][command]
 	s.mu.Unlock()
 	replies, stop := sess.WaitForReply(command, built.Sers[0].ServiceReqID, allowIDLess)
 	defer stop()
@@ -523,6 +539,10 @@ func (s *Service) markUncertain(carID, command string) {
 // appear. A live socket is enough, including a car that has stopped reports
 // in sleep. A missing socket cannot be reached.
 func (s *Service) AskReport(ctx context.Context, user, carID string) (bool, error) {
+	return s.askReport(ctx, user, carID, false)
+}
+
+func (s *Service) askReport(ctx context.Context, user, carID string, scheduled bool) (bool, error) {
 	sess, did, key, err := s.OwnedSession(ctx, user, carID)
 	if err != nil {
 		return false, err
@@ -537,7 +557,7 @@ func (s *Service) AskReport(ctx context.Context, user, carID string) (bool, erro
 	default:
 		return false, nil
 	}
-	if !s.markAsk(carID) {
+	if !s.markAsk(carID, scheduled) {
 		return false, nil
 	}
 	plain, err := vehicle.Build(did, vehicle.Request{Code: "QueryVehicleInfo"})
@@ -567,6 +587,10 @@ func (s *Service) AskReport(ctx context.Context, user, carID string) (bool, erro
 			return false, err
 		}
 		s.markUncertain(carID, "QueryVehicleInfo")
+		if err := ctx.Err(); err != nil {
+			s.clearAsk(carID)
+			return false, err
+		}
 		if err := s.MQTT.PublishTo(sess, topic, body); err != nil {
 			s.clearAsk(carID)
 			return false, ErrSend
@@ -576,13 +600,13 @@ func (s *Service) AskReport(ctx context.Context, user, carID string) (bool, erro
 	return true, nil
 }
 
-func (s *Service) markAsk(carID string) bool {
+func (s *Service) markAsk(carID string, scheduled bool) bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.asked == nil {
 		s.asked = map[string]time.Time{}
 	}
-	if time.Since(s.asked[carID]) < reportAskGap {
+	if !scheduled && time.Since(s.asked[carID]) < reportAskGap {
 		return false
 	}
 	s.asked[carID] = time.Now()
@@ -754,8 +778,4 @@ func (s *Service) CarVIN(fp string) string {
 
 func (s *Service) Online(fp string) bool {
 	return s.MQTT.Online(fp)
-}
-
-func (s *Service) Linked(fp string) bool {
-	return s.MQTT.Linked(fp)
 }
