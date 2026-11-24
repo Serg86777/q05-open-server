@@ -1534,6 +1534,19 @@ button:disabled {
   gap: 8px;
 }
 
+.pin-bio {
+  appearance: none;
+  background: var(--background-secondary);
+  border: 0;
+  border-radius: 14px;
+  color: inherit;
+  font: inherit;
+  font-weight: 650;
+  margin-top: 12px;
+  padding: 12px 14px;
+  width: 100%;
+}
+
 .pin-switch {
   align-items: center;
   appearance: none;

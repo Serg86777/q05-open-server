@@ -21,7 +21,10 @@ func TestFoldTripsSplitsOnAGap(t *testing.T) {
 	if len(trips) != 2 {
 		t.Fatalf("%d %+v", len(trips), trips)
 	}
-	if trips[0]["km"] != 2.0 {
-		t.Fatalf("%+v", trips[0])
+	if trips[0]["km"] != 8.0 {
+		t.Fatalf("newest first: %+v", trips[0])
+	}
+	if trips[1]["km"] != 2.0 {
+		t.Fatalf("older second: %+v", trips[1])
 	}
 }

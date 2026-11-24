@@ -33,7 +33,7 @@ func TestMiniAppHold(t *testing.T) {
 
 	hold := "/app/api/hold"
 	cars := "/app/api/cars"
-	for _, duration := range []string{"0", "61", "1.5"} {
+	for _, duration := range []string{"0", "1.5"} {
 		request("POST", hold, fmt.Sprintf(`{"car_id":%q,"minutes":%s}`, carID, duration), http.StatusBadRequest)
 	}
 	request("POST", hold, `{"car_id":"other","minutes":5}`, http.StatusForbidden)
@@ -42,6 +42,12 @@ func TestMiniAppHold(t *testing.T) {
 	if !strings.Contains(saved, `"hold_minutes": 5`) || !strings.Contains(list, `"hold_minutes": 5`) || strings.Contains(list, `"hold_until"`) {
 		t.Fatal("offline car did not save the setting without activating it")
 	}
+	unlimited := request("POST", hold, fmt.Sprintf(`{"car_id":%q,"minutes":-1}`, carID), http.StatusOK)
+	list = request("GET", cars, "", http.StatusOK)
+	if !strings.Contains(unlimited, `"hold_minutes": -1`) || !strings.Contains(list, `"hold_minutes": -1`) {
+		t.Fatal("unlimited hold setting was not saved")
+	}
+	request("POST", hold, fmt.Sprintf(`{"car_id":%q,"minutes":90}`, carID), http.StatusOK)
 	request("DELETE", hold+"?car_id="+carID, "", http.StatusNoContent)
 	if list := request("GET", cars, "", http.StatusOK); !strings.Contains(list, `"hold_minutes": 0`) || strings.Contains(list, `"hold_until"`) {
 		t.Fatal("hold setting is still enabled")

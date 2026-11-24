@@ -4,8 +4,12 @@ import { Button, CellList, CellSimple, Flex, Panel, Spinner, Typography } from '
 import { PlaceMap } from './map';
 import { Drawer, Journal, overlayRoot } from './menu';
 import { AccountSheet, LockGate, accountHeaders, deviceID } from './account';
+import { unlockWithBiometrics } from './webauthn';
 import { ScheduleSheet, SeatControls, sameSeats, seatLevels, type AirTask, type SeatLevels } from './climate';
-import { appFetch, webApp } from './platform';
+import { InstallGate } from './install';
+import { appFetch, appPlatform, isMessenger, isPWA, setWebProofProvider, webApp } from './platform';
+import { QRScanner } from './qr';
+import { clearWebProofCache, ensureWebSession, refreshWebProof } from './webAuth';
 import './app.css';
 
 type Command = { code: string; label: string };
@@ -144,18 +148,24 @@ function Diagnostics({ car }: { car: Car }) {
   </section>;
 }
 
-type Phase = 'loading' | 'outside' | 'ready' | 'expired' | 'denied' | 'locked';
+type Phase = 'loading' | 'outside' | 'install' | 'ready' | 'expired' | 'denied' | 'locked';
 type Side = 'open' | 'close' | 'vent' | null;
 
 const preview =
   import.meta.env.DEV && new URLSearchParams(window.location.search).get('preview') === '1';
+const webStandalone = appPlatform === 'web' && isPWA();
 
 export function App() {
   const initData = typeof webApp?.initData === 'string' ? webApp.initData : '';
-  const [phase, setPhase] = useState<Phase>(initData || preview ? 'loading' : 'outside');
+  const [phase, setPhase] = useState<Phase>(() => {
+    if (preview || initData || webStandalone) return 'loading';
+    if (appPlatform === 'web') return 'install';
+    return 'outside';
+  });
   const [name, setName] = useState('');
   const [userID, setUserID] = useState('');
   const [pinOn, setPinOn] = useState(false);
+  const [bioOn, setBioOn] = useState(false);
   const [skip, setSkip] = useState(0);
   const [lockFor, setLockFor] = useState(0);
   const [accountOpen, setAccountOpen] = useState(false);
@@ -183,9 +193,13 @@ export function App() {
   const actionStatuses = useRef<Map<string, string> | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
   const [journal, setJournal] = useState<'commands' | 'people' | 'trips' | 'charges' | null>(null);
+  const [pairBusy, setPairBusy] = useState(false);
+  const [pairError, setPairError] = useState('');
+  const [pairing, setPairing] = useState(false);
+  const webBootRef = useRef(0);
   const previewLock = preview && new URLSearchParams(window.location.search).get('lock') === '1';
   const previewLoadingStatus = preview && new URLSearchParams(window.location.search).get('loading-status') === '1';
-  const overlay = menuOpen || accountOpen || details || mapOpen || journal != null || schedule;
+  const overlay = menuOpen || accountOpen || details || mapOpen || journal != null || schedule || pairing;
 
   useEffect(() => {
     if (!overlay) return;
@@ -242,6 +256,115 @@ export function App() {
         setPhase(previewLock ? 'locked' : 'ready');
         return;
       }
+      if (appPlatform === 'web') {
+        if (!isPWA()) {
+          setPhase('install');
+          return;
+        }
+        const cached = readWebShell();
+        if (cached?.cars.length) {
+          setName(cached.name);
+          setUserID(cached.userID);
+          setUntil(cached.until);
+          setCars(cached.cars);
+          setSelected(cached.selected || cached.cars[0]?.car_id || '');
+          setPhase('ready');
+        } else {
+          setPhase('loading');
+        }
+        try {
+          setWebProofProvider(refreshWebProof);
+          for (let attempt = 0; attempt < 2; attempt++) {
+            const session = await ensureWebSession();
+            setName(session.name || 'Web');
+            setUserID(session.id);
+            let untilText = '';
+            if (session.expires) {
+              untilText = new Date(session.expires * 1000).toLocaleDateString('ru-RU', {
+                day: '2-digit',
+                month: '2-digit',
+              });
+              setUntil(untilText);
+            }
+            // Warm one shared challenge before parallel calls.
+            await refreshWebProof();
+            let [accountRes, list] = await Promise.all([
+              appFetch('/app/api/account', { headers: accountHeaders() }),
+              appFetch('/app/api/cars'),
+            ]);
+            if (accountRes.status === 401 && list.status === 401) {
+              clearWebProofCache();
+              if (attempt === 0) continue;
+              setPhase('expired');
+              return;
+            }
+            if (list.status === 401) {
+              clearWebProofCache();
+              await refreshWebProof();
+              list = await appFetch('/app/api/cars');
+            }
+            if (accountRes.status === 401) {
+              clearWebProofCache();
+              await refreshWebProof();
+              accountRes = await appFetch('/app/api/account', { headers: accountHeaders() });
+            }
+            if (list.status === 401) {
+              if (attempt === 0) {
+                clearWebProofCache();
+                continue;
+              }
+              setPhase('expired');
+              return;
+            }
+            if (!list.ok) {
+              setPhase('denied');
+              return;
+            }
+            if (accountRes.ok) {
+              const account = (await accountRes.json()) as {
+                id?: string;
+                name?: string;
+                pin_on?: boolean;
+                bio?: boolean;
+                skip?: number;
+                lock_for?: number;
+                unlocked?: boolean;
+              };
+              setUserID(account.id ?? session.id);
+              if (account.name) setName(account.name);
+              setPinOn(Boolean(account.pin_on));
+              setBioOn(Boolean(account.bio));
+              setSkip(account.skip ?? 0);
+              setLockFor(account.lock_for ?? 0);
+              if (account.pin_on && !account.unlocked) {
+                setPhase('locked');
+                return;
+              }
+            }
+            const body = (await list.json()) as { cars?: Car[] };
+            const next = body.cars ?? [];
+            setCars(next);
+            setSelected((cur) => {
+              if (next.some((car) => car.car_id === cur)) return cur;
+              return (next.find((car) => car.online) ?? next[0])?.car_id ?? '';
+            });
+            writeWebShell({
+              name: session.name || 'Web',
+              userID: session.id,
+              until: untilText,
+              cars: next,
+              selected: (next.find((car) => car.online) ?? next[0])?.car_id ?? '',
+            });
+            setPhase('ready');
+            webBootRef.current = 0;
+            return;
+          }
+          setPhase('expired');
+        } catch {
+          setPhase('denied');
+        }
+        return;
+      }
       if (!initData) {
         setPhase('outside');
         return;
@@ -286,6 +409,7 @@ export function App() {
             id?: string;
             name?: string;
             pin_on?: boolean;
+            bio?: boolean;
             skip?: number;
             lock_for?: number;
             unlocked?: boolean;
@@ -293,6 +417,7 @@ export function App() {
           setUserID(account.id ?? '');
           if (account.name) setName(account.name);
           setPinOn(Boolean(account.pin_on));
+          setBioOn(Boolean(account.bio));
           setSkip(account.skip ?? 0);
           setLockFor(account.lock_for ?? 0);
           if (account.pin_on && !account.unlocked) {
@@ -343,11 +468,24 @@ export function App() {
     if (preview) return;
     const res = await appFetch('/app/api/account', { credentials: 'same-origin', headers: accountHeaders() });
     if (!res.ok) return;
-    const account = (await res.json()) as { id?: string; name?: string; pin_on?: boolean; skip?: number };
+    const account = (await res.json()) as { id?: string; name?: string; pin_on?: boolean; bio?: boolean; skip?: number };
     setUserID(account.id ?? '');
     if (account.name) setName(account.name);
     setPinOn(Boolean(account.pin_on));
+    setBioOn(Boolean(account.bio));
     setSkip(account.skip ?? 0);
+  }
+
+  async function submitBio() {
+    const body = await unlockWithBiometrics();
+    if (body.ok) {
+      if (body.grant) localStorage.setItem('q05-grant', body.grant);
+      else localStorage.removeItem('q05-grant');
+      setPhase('ready');
+      await refreshCars();
+      return { ok: true, lock_for: 0 };
+    }
+    return { ok: false, lock_for: body.lock_for ?? 0 };
   }
 
   async function submitPin(pin: string) {
@@ -386,7 +524,18 @@ export function App() {
 
   const refreshCars = useCallback(async () => {
     if (preview) return;
-    const list = await appFetch('/app/api/cars', { credentials: 'same-origin' });
+    let list = await appFetch('/app/api/cars', { credentials: 'same-origin' });
+    if (list.status === 401 && appPlatform === 'web' && webBootRef.current < 2) {
+      webBootRef.current += 1;
+      clearWebProofCache();
+      try {
+        await ensureWebSession();
+        list = await appFetch('/app/api/cars', { credentials: 'same-origin' });
+      } catch {
+        setPhase('expired');
+        return;
+      }
+    }
     if (list.status === 401) {
       setPhase('expired');
       return;
@@ -399,7 +548,16 @@ export function App() {
       if (next.some((car) => car.car_id === cur)) return cur;
       return (next.find((car) => car.online) ?? next[0])?.car_id ?? '';
     });
-  }, []);
+    if (appPlatform === 'web') {
+      writeWebShell({
+        name: name || 'Web',
+        userID,
+        until,
+        cars: next,
+        selected: (next.find((car) => car.online) ?? next[0])?.car_id ?? '',
+      });
+    }
+  }, [name, until, userID]);
 
   useEffect(() => {
     if (phase !== 'ready' || preview) return;
@@ -419,29 +577,64 @@ export function App() {
 
   useEffect(() => {
     void load();
+    return () => {
+      if (appPlatform === 'web') setWebProofProvider(null);
+    };
   }, [load]);
+
+  const pairBusyRef = useRef(false);
+  pairBusyRef.current = pairBusy;
+
+  const pairFromScan = useCallback(
+    async (raw: string) => {
+      if (appPlatform !== 'web' || pairBusyRef.current) return;
+      pairBusyRef.current = true;
+      setPairBusy(true);
+      setPairError('');
+      try {
+        const res = await appFetch('/app/web/pair', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ code: raw }),
+        });
+        if (!res.ok) {
+          const text = (await res.text().catch(() => '')).trim();
+          setPairError(text || 'Не удалось привязать автомобиль.');
+          return;
+        }
+        await refreshCars();
+        setPairing(false);
+      } catch {
+        setPairError('Не удалось привязать автомобиль.');
+      } finally {
+        pairBusyRef.current = false;
+        setPairBusy(false);
+      }
+    },
+    [refreshCars],
+  );
 
   useEffect(() => {
     if (phase !== 'ready' || preview) return;
     let alive = true;
     let busy = false;
-    async function tick() {
+    async function tick(showLoading = false) {
       if (!alive || busy || document.hidden) return;
       busy = true;
-      setLoadingCars(true);
+      if (showLoading) setLoadingCars(true);
       try {
         await refreshCars();
       } catch {
         /* keep the last state until the next tick */
       } finally {
-        if (alive) setLoadingCars(false);
+        if (alive && showLoading) setLoadingCars(false);
         busy = false;
       }
     }
-    const timer = window.setInterval(() => void tick(), 1000);
+    const timer = window.setInterval(() => void tick(false), 3000);
     function onVisible() {
       if (document.hidden) return;
-      void tick();
+      void tick(true);
       askCar(selected);
     }
     document.addEventListener('visibilitychange', onVisible);
@@ -674,19 +867,43 @@ export function App() {
           <Spinner size={24} appearance="themed" />
         </Flex>
       )}
-      {phase === 'outside' && (
+      {phase === 'install' && <InstallGate />}
+      {phase === 'outside' && isMessenger && (
         <Typography.Text variant="body">Открой приложение кнопкой бота в MAX или Telegram.</Typography.Text>
       )}
       {phase === 'expired' && (
-        <Typography.Text variant="body">
-          Вход действует 10 минут. Закрой приложение и открой его снова.
-        </Typography.Text>
+        appPlatform === 'web' ? (
+          <div className="flex flex-col gap-3">
+            <Typography.Text variant="body">Сессию не удалось обновить автоматически.</Typography.Text>
+            <Button
+              stretched
+              onClick={() => {
+                webBootRef.current = 0;
+                clearWebProofCache();
+                void load();
+              }}
+            >
+              Обновить сессию
+            </Button>
+          </div>
+        ) : (
+          <Typography.Text variant="body">
+            Вход действует 10 минут. Закрой приложение и открой его снова.
+          </Typography.Text>
+        )
       )}
       {phase === 'denied' && <Typography.Text variant="body">Не удалось подтвердить вход.</Typography.Text>}
       {phase === 'locked' && (
-        <LockGate name={name || 'Павел'} id={userID || '42'} lockFor={lockFor} onSubmit={submitPin} />
+        <LockGate
+          name={name || 'Павел'}
+          id={userID || '42'}
+          lockFor={lockFor}
+          bio={bioOn}
+          onSubmit={submitPin}
+          onBio={submitBio}
+        />
       )}
-      {phase === 'ready' && cars.length === 0 && (
+      {phase === 'ready' && cars.length === 0 && !pairing && (
         <div className="flex min-w-0 max-w-full animate-[rise_0.35s_ease] flex-col gap-3 *:min-w-0 *:max-w-full">
           <header className="who">
             <div className="who-row">
@@ -700,11 +917,20 @@ export function App() {
             </div>
           </header>
           <Typography.Text variant="body" color="secondary">
-            Пока нет привязанных автомобилей. Отсканируй код на экране машины.
+            Пока нет привязанных автомобилей.
           </Typography.Text>
+          {appPlatform === 'web' ? (
+            <Button stretched onClick={() => { setPairError(''); setPairing(true); }}>
+              Добавить автомобиль
+            </Button>
+          ) : (
+            <Typography.Text variant="body" color="secondary">
+              Отсканируй код на экране машины в боте.
+            </Typography.Text>
+          )}
         </div>
       )}
-      {phase === 'ready' && car && (
+      {phase === 'ready' && car && !pairing && (
         <div className="flex min-w-0 max-w-full animate-[rise_0.35s_ease] flex-col gap-3 *:min-w-0 *:max-w-full">
           <header className="who">
             <div className="who-row">
@@ -740,7 +966,7 @@ export function App() {
                 <p className="charge-now">
                   <span>{car.charge_kind === 'DC' ? 'DC' : car.charge_kind === 'AC' ? 'AC' : 'Зарядка'}</span>
                   {typeof car.charge_kw === 'number' && <span>{car.charge_kw.toFixed(1)} кВт</span>}
-                  {typeof car.charge_min === 'number' && <span>ещё {car.charge_min} мин</span>}
+                  {typeof car.charge_min === 'number' && <span>ещё {formatChargeLeft(car.charge_min)}</span>}
                 </p>
               )}
               <p className="car-meta">
@@ -953,13 +1179,21 @@ export function App() {
               onChange={(event) => void changeHold(car.car_id, Number(event.target.value))}
             >
               <option value={0}>Выключено</option>
-              {[...new Set([5, 15, 30, 60, car.hold_minutes || 15])].sort((a, b) => a - b).map((minutes) => (
+              <option value={-1}>Без ограничений</option>
+              {[...new Set([5, 15, 30, 60, ...(typeof car.hold_minutes === 'number' && car.hold_minutes > 0 ? [car.hold_minutes] : [])])].sort((a, b) => a - b).map((minutes) => (
                 <option key={minutes} value={minutes}>{minutes} мин</option>
               ))}
             </select>
           </label>
-          {holding && holdUntil && (
-            <CellSimple title="Удержание активно" after={`До ${new Date(holdUntil).toLocaleTimeString('ru', { hour: '2-digit', minute: '2-digit' })}`} />
+          {holding && (
+            <CellSimple
+              title="Удержание активно"
+              after={(car.hold_minutes ?? 0) < 0
+                ? 'Без ограничений'
+                : holdUntil
+                  ? `До ${new Date(holdUntil).toLocaleTimeString('ru', { hour: '2-digit', minute: '2-digit' })}`
+                  : '—'}
+            />
           )}
           <CellList mode="island">
             <CellSimple height="compact" title="Малая батарея" subtitle="бортовая сеть" after={volts(car.aux_v)} />
@@ -1030,15 +1264,20 @@ export function App() {
           id={userID || '42'}
           cars={cars.map((item) => ({ car_id: item.car_id, model: item.model, title: item.title }))}
           pinOn={pinOn}
+          bio={bioOn}
           skip={skip}
           preview={preview}
+          canAddCar={appPlatform === 'web'}
           onClose={() => setAccountOpen(false)}
+          onAddCar={appPlatform === 'web' ? () => { setAccountOpen(false); setPairError(''); setPairing(true); } : undefined}
           onChanged={(next) => {
             if (preview) {
               if (next?.pinOn != null) setPinOn(next.pinOn);
               if (next?.skip != null) setSkip(next.skip);
+              if (next?.bio != null) setBioOn(next.bio);
               return;
             }
+            if (next?.bio != null) setBioOn(next.bio);
             void reloadAccount();
           }}
           onRemove={(carID) => {
@@ -1049,6 +1288,27 @@ export function App() {
             setCars((list) => list.map((item) => (item.car_id === carID ? { ...item, title } : item)));
           }}
         />
+      )}
+      {pairing && phase === 'ready' && appPlatform === 'web' && createPortal(
+        <div className="sheet-back" onPointerDown={(event) => event.target === event.currentTarget && setPairing(false)}>
+          <div className="sheet account" role="dialog" aria-label="Добавить автомобиль" onPointerDown={(event: PointerEvent) => event.stopPropagation()}>
+            <div className="journal-head">
+              <Typography.Text variant="title">Добавить автомобиль</Typography.Text>
+              <Button variant="secondary" onClick={() => setPairing(false)}>
+                Закрыть
+              </Button>
+            </div>
+            <div className="journal-body account-body">
+              <QRScanner busy={pairBusy} onCode={pairFromScan} />
+              {pairError && (
+                <Typography.Text variant="body" color="secondary">
+                  {pairError}
+                </Typography.Text>
+              )}
+            </div>
+          </div>
+        </div>,
+        overlayRoot(),
       )}
       {journal && car && <Journal page={journal} carID={car.car_id} preview={preview} onClose={() => setJournal(null)} />}
 
@@ -1066,6 +1326,38 @@ export function App() {
 
     </Panel>
   );
+}
+
+const WEB_SHELL_KEY = 'q05-web-shell';
+
+type WebShell = {
+  name: string;
+  userID: string;
+  until: string;
+  cars: Car[];
+  selected: string;
+  at: number;
+};
+
+function readWebShell(): WebShell | null {
+  try {
+    const raw = localStorage.getItem(WEB_SHELL_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as WebShell;
+    if (!parsed || !Array.isArray(parsed.cars)) return null;
+    if (Date.now() - (parsed.at || 0) > 7 * 24 * 60 * 60 * 1000) return null;
+    return parsed;
+  } catch {
+    return null;
+  }
+}
+
+function writeWebShell(next: Omit<WebShell, 'at'>) {
+  try {
+    localStorage.setItem(WEB_SHELL_KEY, JSON.stringify({ ...next, at: Date.now() }));
+  } catch {
+    /* quota / private mode */
+  }
 }
 
 function Board({ lines }: { lines: string[] }) {
@@ -1486,6 +1778,20 @@ function shownSetpoint(value: number | undefined) {
   if (typeof value !== 'number') return null;
   if (value >= 17.5 && value <= 32.5) return value;
   return null;
+}
+
+function formatChargeLeft(minutes: number) {
+  const mins = Math.max(0, Math.round(minutes));
+  if (mins < 60) return `${mins} мин`;
+  const hours = Math.floor(mins / 60);
+  const rest = mins % 60;
+  const hourWord = hours % 10 === 1 && hours % 100 !== 11
+    ? 'час'
+    : hours % 10 >= 2 && hours % 10 <= 4 && (hours % 100 < 10 || hours % 100 >= 20)
+      ? 'часа'
+      : 'часов';
+  if (rest === 0) return `${hours} ${hourWord}`;
+  return `${hours} ${hourWord} ${rest} мин`;
 }
 
 function formatDegrees(value: number) {

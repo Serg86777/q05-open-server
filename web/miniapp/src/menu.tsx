@@ -302,7 +302,7 @@ function ChargeList({ rows }: { rows: Record<string, unknown>[] }) {
             <b>{text(row.kind) || 'Зарядка'}</b>
             <span>{when(row.start)}{end ? ` — ${when(row.end)}` : ' — идёт'}</span>
             <small>
-              {minutes ? `${minutes} мин` : 'длительность считается'}
+              {minutes ? formatDurationMinutes(minutes) : 'длительность считается'}
               {min != null ? ` · ${min.toFixed(1)} / ${avg?.toFixed(1)} / ${max?.toFixed(1)} кВт` : ' · мощность без данных'}
             </small>
             {num(row.lat) != null && num(row.lng) != null && (
@@ -327,6 +327,20 @@ function text(value: unknown) {
 
 function num(value: unknown) {
   return typeof value === 'number' ? value : null;
+}
+
+function formatDurationMinutes(total: number) {
+  const mins = Math.max(0, Math.round(total));
+  if (mins < 60) return `${mins} мин`;
+  const hours = Math.floor(mins / 60);
+  const rest = mins % 60;
+  const hourWord = hours % 10 === 1 && hours % 100 !== 11
+    ? 'час'
+    : hours % 10 >= 2 && hours % 10 <= 4 && (hours % 100 < 10 || hours % 100 >= 20)
+      ? 'часа'
+      : 'часов';
+  if (rest === 0) return `${hours} ${hourWord}`;
+  return `${hours} ${hourWord} ${rest} мин`;
 }
 
 function when(value: unknown) {

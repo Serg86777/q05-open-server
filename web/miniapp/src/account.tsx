@@ -1,8 +1,9 @@
-import { useEffect, useState, type PointerEvent } from 'react';
+import { useEffect, useRef, useState, type PointerEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { Button, Typography } from '@maxhub/max-ui';
 import { overlayRoot } from './menu';
-import { appFetch, webApp } from './platform';
+import { appFetch, appPlatform, webApp } from './platform';
+import { bioSupported, clearBiometrics, registerBiometrics } from './webauthn';
 
 export type AccountCar = { car_id: string; model: string; title?: string };
 
@@ -62,18 +63,24 @@ export function LockGate({
   name,
   id,
   lockFor,
+  bio,
   onSubmit,
+  onBio,
 }: {
   name: string;
   id: string;
   lockFor: number;
+  bio?: boolean;
   onSubmit: (pin: string) => Promise<{ ok: boolean; lock_for: number }>;
+  onBio?: () => Promise<{ ok: boolean; lock_for: number }>;
 }) {
   const [digits, setDigits] = useState('');
   const [until, setUntil] = useState(0);
   const [now, setNow] = useState(() => Date.now());
   const [shake, setShake] = useState(false);
   const [busy, setBusy] = useState(false);
+  const triedBio = useRef(false);
+  const showBio = Boolean(bio && onBio && bioSupported());
 
   useEffect(() => {
     if (lockFor > 0) setUntil(Date.now() + lockFor * 1000);
@@ -105,6 +112,29 @@ export function LockGate({
     }
   }
 
+  async function runBio() {
+    if (!onBio || left > 0 || busy) return;
+    setBusy(true);
+    try {
+      const result = await onBio();
+      if (result.ok) {
+        buzz('ok');
+        return;
+      }
+      buzz('bad');
+      if (result.lock_for > 0) setUntil(Date.now() + result.lock_for * 1000);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  useEffect(() => {
+    if (!showBio || triedBio.current || left > 0) return;
+    triedBio.current = true;
+    void runBio();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showBio, left]);
+
   function press(digit: string) {
     if (left > 0 || busy || digits.length >= 4) return;
     const next = digits + digit;
@@ -120,6 +150,8 @@ export function LockGate({
       digits={digits}
       shake={shake}
       wait={left > 0 ? `Повтор через ${formatWait(left)}` : ''}
+      bioLabel={showBio && left <= 0 ? 'Face ID / отпечаток' : ''}
+      onBio={showBio ? () => void runBio() : undefined}
       onDigit={press}
       onBack={() => setDigits((value) => value.slice(0, -1))}
     />
@@ -132,8 +164,11 @@ export function AccountSheet({
   cars,
   pinOn,
   skip,
+  bio,
   preview,
+  canAddCar = false,
   onClose,
+  onAddCar,
   onChanged,
   onRemove,
   onRename,
@@ -143,9 +178,12 @@ export function AccountSheet({
   cars: AccountCar[];
   pinOn: boolean;
   skip: number;
+  bio?: boolean;
   preview: boolean;
+  canAddCar?: boolean;
   onClose: () => void;
-  onChanged: (next?: { pinOn?: boolean; skip?: number }) => void;
+  onAddCar?: () => void;
+  onChanged: (next?: { pinOn?: boolean; skip?: number; bio?: boolean }) => void;
   onRemove: (carID: string) => void;
   onRename: (carID: string, title: string) => void;
 }) {
@@ -156,7 +194,17 @@ export function AccountSheet({
   const [digits, setDigits] = useState('');
   const [notice, setNotice] = useState('');
   const [draft, setDraft] = useState('');
+  const [bioOn, setBioOn] = useState(Boolean(bio));
+  const [bioBusy, setBioBusy] = useState(false);
+  const [bioPin, setBioPin] = useState(false);
+  const [bioDigits, setBioDigits] = useState('');
+  const [bioShake, setBioShake] = useState(false);
   const current = cars.find((car) => car.car_id === picked) ?? cars[0];
+  const canBio = appPlatform === 'web' && bioSupported() && pinOn;
+
+  useEffect(() => {
+    setBioOn(Boolean(bio));
+  }, [bio]);
 
   useEffect(() => {
     if (!cars.some((car) => car.car_id === picked)) setPicked(cars[0]?.car_id ?? '');
@@ -200,6 +248,49 @@ export function AccountSheet({
     setDigits(next);
     buzz('key');
     if (next.length === 4) void savePin(next);
+  }
+
+  async function enableBio(pin?: string) {
+    setBioBusy(true);
+    setNotice('');
+    try {
+      const result = await registerBiometrics(pin);
+      if (!result.ok) {
+        buzz('bad');
+        setNotice(result.error || 'Не удалось включить биометрию');
+        return false;
+      }
+      buzz('ok');
+      setBioOn(true);
+      setBioPin(false);
+      setBioDigits('');
+      onChanged({ bio: true });
+      setNotice('Биометрия включена');
+      return true;
+    } catch {
+      buzz('bad');
+      setNotice('Не удалось включить биометрию');
+      return false;
+    } finally {
+      setBioBusy(false);
+    }
+  }
+
+  function pressBioPin(digit: string) {
+    if (bioBusy || bioDigits.length >= 4) return;
+    const next = bioDigits + digit;
+    setBioDigits(next);
+    buzz('key');
+    if (next.length === 4) {
+      // Keep the keypad tap as the user gesture for WebAuthn.
+      void enableBio(next).then((ok) => {
+        if (!ok) {
+          setBioDigits('');
+          setBioShake(true);
+          window.setTimeout(() => setBioShake(false), 420);
+        }
+      });
+    }
   }
 
   async function patch(body: { enabled?: boolean; skip?: number }) {
@@ -324,6 +415,11 @@ export function AccountSheet({
               </div>
             </label>
           )}
+          {canAddCar && onAddCar && (
+            <Button stretched onClick={onAddCar}>
+              Добавить автомобиль
+            </Button>
+          )}
           {current && !confirm && (
             <Button stretched variant="secondary" onClick={() => setConfirm(true)}>
               Удалить машину
@@ -367,6 +463,43 @@ export function AccountSheet({
               </button>
             ))}
           </div>
+          {canBio && (
+            <>
+              <button
+                type="button"
+                className={bioOn ? 'pin-switch on' : 'pin-switch'}
+                disabled={bioBusy}
+                onClick={() => {
+                  void (async () => {
+                    if (bioOn) {
+                      setBioBusy(true);
+                      try {
+                        await clearBiometrics();
+                        setBioOn(false);
+                        onChanged({ bio: false });
+                        setNotice('Биометрия выключена');
+                      } finally {
+                        setBioBusy(false);
+                      }
+                      return;
+                    }
+                    // WebAuthn needs a fresh user gesture. Prompt() breaks it on iOS/Android.
+                    if (!localStorage.getItem('q05-grant')) {
+                      setBioPin(true);
+                      setBioDigits('');
+                      setNotice('');
+                      return;
+                    }
+                    await enableBio();
+                  })();
+                }}
+              >
+                <b>Face ID / отпечаток</b>
+                <i />
+              </button>
+              <span className="account-meta">Вход без ввода пароля на этом устройстве</span>
+            </>
+          )}
         </section>
         {notice && <p className="notice">{notice}</p>}
       </div>
@@ -384,6 +517,20 @@ export function AccountSheet({
           }}
         />
       )}
+      {bioPin && (
+        <PinScreen
+          title="Биометрия"
+          hint="Введите пароль, затем подтвердите Face ID / отпечаток"
+          digits={bioDigits}
+          shake={bioShake}
+          onDigit={pressBioPin}
+          onBack={() => setBioDigits((value) => value.slice(0, -1))}
+          onClose={() => {
+            setBioPin(false);
+            setBioDigits('');
+          }}
+        />
+      )}
     </div>
     </div>,
     overlayRoot(),
@@ -396,6 +543,8 @@ function PinScreen({
   digits,
   shake,
   wait,
+  bioLabel,
+  onBio,
   onDigit,
   onBack,
   onClose,
@@ -405,6 +554,8 @@ function PinScreen({
   digits: string;
   shake: boolean;
   wait?: string;
+  bioLabel?: string;
+  onBio?: () => void;
   onDigit: (digit: string) => void;
   onBack: () => void;
   onClose?: () => void;
@@ -430,6 +581,11 @@ function PinScreen({
             ))}
           </div>
           {wait && <p className="gate-wait">{wait}</p>}
+          {!wait && bioLabel && onBio && (
+            <button type="button" className="pin-bio" onClick={onBio}>
+              {bioLabel}
+            </button>
+          )}
         </div>
         {!wait && <Keypad onDigit={onDigit} onBack={onBack} />}
       </div>

@@ -7,7 +7,20 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-const HoldInterval = time.Minute
+const HoldInterval = 15 * time.Second
+
+// HoldUnlimitedMinutes keeps polling until the setting is turned off.
+const HoldUnlimitedMinutes = -1
+
+// HoldUnlimitedSpan is the active window stored for unlimited holds.
+const HoldUnlimitedSpan = 100 * 365 * 24 * time.Hour
+
+func holdUntil(now time.Time, minutes int) time.Time {
+	if minutes < 0 {
+		return now.Add(HoldUnlimitedSpan)
+	}
+	return now.Add(time.Duration(minutes) * time.Minute)
+}
 
 type Hold struct {
 	CarID   string
@@ -45,7 +58,7 @@ func (m *Memory) ActivateHold(_ context.Context, carID string, now time.Time) (H
 		return Hold{}, nil
 	}
 	hold.Started = now
-	hold.Until = now.Add(time.Duration(hold.Minutes) * time.Minute)
+	hold.Until = holdUntil(now, hold.Minutes)
 	hold.Next = now.Add(HoldInterval)
 	m.holds[carID] = hold
 	return hold, nil
@@ -98,10 +111,15 @@ func (p *PG) ActivateHold(ctx context.Context, carID string, now time.Time) (Hol
 	var hold Hold
 	err := p.pool.QueryRow(ctx, `
 		UPDATE vehicle_holds
-		SET started_at = $2, ends_at = $2::timestamptz + minutes * interval '1 minute', next_at = $3
-		WHERE car_id = $1 AND minutes > 0 AND ends_at <= $2
+		SET started_at = $2,
+			ends_at = CASE
+				WHEN minutes < 0 THEN $2::timestamptz + ($4::double precision * interval '1 second')
+				ELSE $2::timestamptz + minutes * interval '1 minute'
+			END,
+			next_at = $3
+		WHERE car_id = $1 AND minutes <> 0 AND ends_at <= $2
 		RETURNING car_id, max_user_id, started_at, ends_at`,
-		carID, now, now.Add(HoldInterval)).
+		carID, now, now.Add(HoldInterval), HoldUnlimitedSpan.Seconds()).
 		Scan(&hold.CarID, &hold.User, &hold.Started, &hold.Until)
 	if err == pgx.ErrNoRows {
 		return Hold{}, nil
@@ -114,7 +132,7 @@ func (p *PG) HoldSettings(ctx context.Context, carID string, now time.Time) (int
 	var until *time.Time
 	err := p.pool.QueryRow(ctx, `
 		SELECT minutes, CASE WHEN ends_at > $2 THEN ends_at END
-		FROM vehicle_holds WHERE car_id = $1 AND minutes > 0`, carID, now).Scan(&minutes, &until)
+		FROM vehicle_holds WHERE car_id = $1 AND minutes <> 0`, carID, now).Scan(&minutes, &until)
 	if err == pgx.ErrNoRows {
 		return 0, time.Time{}, nil
 	}
@@ -128,7 +146,7 @@ func (p *PG) ClaimHolds(ctx context.Context, now, since time.Time) ([]Hold, erro
 	rows, err := p.pool.Query(ctx, `
 		WITH due AS (
 			SELECT car_id, next_at FROM vehicle_holds
-			WHERE minutes > 0 AND next_at <= $1 AND ends_at > $1
+			WHERE minutes <> 0 AND next_at <= $1 AND ends_at > $1
 			FOR UPDATE SKIP LOCKED
 		), claimed AS (
 			UPDATE vehicle_holds h

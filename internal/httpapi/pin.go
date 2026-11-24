@@ -134,6 +134,12 @@ func (h *handlers) appPinSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if body.Enabled != nil {
 		state.Enabled = *body.Enabled
+		if !*body.Enabled {
+			device := r.Header.Get("X-Q05-Device")
+			if deviceOK(device) {
+				_ = h.d.DB.DeleteWebAuthnCreds(r.Context(), user, device)
+			}
+		}
 	}
 	if body.Skip != nil {
 		if !pinSkips[*body.Skip] {
@@ -219,6 +225,10 @@ func (h *handlers) accountView(ctx context.Context, user, device, grant string) 
 		wait = 0
 	}
 	unlocked := state.Hash == "" || !state.Enabled || h.grantOK(user, device, grant)
+	bio := false
+	if deviceOK(device) {
+		bio, _ = h.d.DB.HasWebAuthnCred(ctx, user, device)
+	}
 	body := map[string]any{
 		"id":       user,
 		"name":     name,
@@ -227,6 +237,7 @@ func (h *handlers) accountView(ctx context.Context, user, device, grant string) 
 		"skip":     int(state.Skip / time.Second),
 		"lock_for": lockSeconds(wait),
 		"unlocked": unlocked,
+		"bio":      bio,
 	}
 	if !unlocked {
 		return body, nil
@@ -381,6 +392,13 @@ func writeAppAuthErr(w http.ResponseWriter, err error) {
 func (h *handlers) grantKey(user string) string {
 	if strings.HasPrefix(user, "telegram:") {
 		return h.d.TelegramToken
+	}
+	if strings.HasPrefix(user, "web:") {
+		secret := h.webSecret()
+		if secret == "" {
+			return ""
+		}
+		return "web-grant:" + secret
 	}
 	return h.d.MaxToken
 }

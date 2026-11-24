@@ -58,10 +58,11 @@ func (e *CommandRejectedError) Error() string {
 func (e *CommandRejectedError) Unwrap() error { return ErrCommandRejected }
 
 const (
-	reportFresh  = 30 * time.Second
-	sendBudget   = 30 * time.Second
-	replyBudget  = 30 * time.Second
-	reportAskGap = time.Second
+	reportFresh   = 30 * time.Second
+	sendBudget    = 30 * time.Second
+	replyBudget   = 30 * time.Second
+	reportAskGap  = time.Second
+	holdAskWait   = 5 * time.Second
 )
 
 type Announcer interface {
@@ -565,6 +566,19 @@ func (s *Service) askReport(ctx context.Context, user, carID string, scheduled b
 		s.clearAsk(carID)
 		return false, err
 	}
+	var built struct {
+		Sers []struct {
+			CommandCode  string `json:"command_code"`
+			ServiceReqID string `json:"service_req_id"`
+		} `json:"sers"`
+	}
+	if err := json.Unmarshal(plain, &built); err != nil || len(built.Sers) == 0 {
+		s.clearAsk(carID)
+		if err != nil {
+			return false, err
+		}
+		return false, ErrSend
+	}
 	reqID, err := vehicle.RandomID()
 	if err != nil {
 		s.clearAsk(carID)
@@ -580,13 +594,23 @@ func (s *Service) askReport(ctx context.Context, user, carID string, scheduled b
 		s.clearAsk(carID)
 		return false, err
 	}
+	command := built.Sers[0].CommandCode
+	serviceReq := built.Sers[0].ServiceReqID
+	var replies <-chan mqtt.CommandReply
+	var stop func()
+	if scheduled {
+		replies, stop = sess.WaitForReply(command, serviceReq, true)
+		defer stop()
+	}
 	for _, topic := range topics {
-		// A fire-and-forget query may later produce an uncorrelated ACK.
-		if err := s.DB.MarkCommandAmbiguous(ctx, carID, "QueryVehicleInfo"); err != nil {
-			s.clearAsk(carID)
-			return false, err
+		if !scheduled {
+			// Manual refresh is fire-and-forget; ACK may arrive uncorrelated.
+			if err := s.DB.MarkCommandAmbiguous(ctx, carID, command); err != nil {
+				s.clearAsk(carID)
+				return false, err
+			}
+			s.markUncertain(carID, command)
 		}
-		s.markUncertain(carID, "QueryVehicleInfo")
 		if err := ctx.Err(); err != nil {
 			s.clearAsk(carID)
 			return false, err
@@ -596,6 +620,19 @@ func (s *Service) askReport(ctx context.Context, user, carID string, scheduled b
 			return false, ErrSend
 		}
 		sess.Logf("command sent user_id=%q request=%q topic=%q body=%s", user, reqID, topic, plain)
+	}
+	// Keep the per-car gate until the hold query settles so real commands wait
+	// instead of racing into TBOX "busy" (1021).
+	if scheduled && replies != nil {
+		timer := time.NewTimer(holdAskWait)
+		defer timer.Stop()
+		select {
+		case <-replies:
+		case <-timer.C:
+			s.markUncertain(carID, command)
+		case <-ctx.Done():
+			return false, ctx.Err()
+		}
 	}
 	return true, nil
 }

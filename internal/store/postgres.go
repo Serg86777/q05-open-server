@@ -117,6 +117,22 @@ CREATE TABLE IF NOT EXISTS pins (
     lock_until TIMESTAMPTZ,
     lock_step INTEGER NOT NULL DEFAULT 0
 );
+CREATE TABLE IF NOT EXISTS web_devices (
+    id TEXT PRIMARY KEY,
+    pubkey TEXT NOT NULL UNIQUE,
+    challenge TEXT NOT NULL DEFAULT '',
+    challenge_exp TIMESTAMPTZ,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    last_seen TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE TABLE IF NOT EXISTS webauthn_creds (
+    cred_id TEXT PRIMARY KEY,
+    max_user_id TEXT NOT NULL,
+    device_id TEXT NOT NULL,
+    data BYTEA NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS webauthn_creds_user_device_idx ON webauthn_creds (max_user_id, device_id);
 `
 
 // PG is the Postgres Store.

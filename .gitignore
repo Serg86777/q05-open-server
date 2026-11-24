@@ -110,6 +110,9 @@ Temp/
 .tmp-restore/
 *.log
 *.tmp
+*.7z
+logs/
+.tools/
 # Python bytecode
 __pycache__/
 *.py[cod]

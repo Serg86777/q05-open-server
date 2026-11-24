@@ -38,8 +38,8 @@ func (h *handlers) appHold(w http.ResponseWriter, r *http.Request) {
 		CarID   string `json:"car_id"`
 		Minutes int    `json:"minutes"`
 	}
-	if err := readJSON(r, &body); err != nil || strings.TrimSpace(body.CarID) == "" || body.Minutes < 1 || body.Minutes > 60 {
-		http.Error(w, "Укажите машину и длительность от 1 до 60 минут", http.StatusBadRequest)
+	if err := readJSON(r, &body); err != nil || strings.TrimSpace(body.CarID) == "" || (body.Minutes != -1 && body.Minutes < 1) {
+		http.Error(w, "Укажите машину и длительность (минуты > 0 или -1 без ограничений)", http.StatusBadRequest)
 		return
 	}
 	until, err := h.d.Fleet.SetHoldMinutes(r.Context(), user, strings.TrimSpace(body.CarID), body.Minutes)

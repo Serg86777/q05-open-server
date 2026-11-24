@@ -16,6 +16,10 @@ func TestClimateAndTyreTelemetry(t *testing.T) {
 			t.Fatalf("%s: %v", key, tyres[key])
 		}
 	}
+	invalid := Project([][]byte{[]byte(`{"params":{"lfTyrePressure":255,"rfTyrePressure":255}}`)})
+	if got := invalid["tyres_kpa"].(map[string]any); got["fl"] != nil || got["fr"] != nil {
+		t.Fatalf("invalid TPMS 0xFF treated as pressure: %v", got)
+	}
 	for raw, want := range map[int]any{0: 17.5, 1: 18.0, 17: 26.0, 29: 32.0, 30: 32.5, 31: nil} {
 		state := Project([][]byte{[]byte(fmt.Sprintf(`{"params":{"airStatus":0,"airConditioningSetTemperature":%d,"floatTemperature":17}}`, raw))})
 		if got, exists := state["climate_set"]; !exists || got != want {

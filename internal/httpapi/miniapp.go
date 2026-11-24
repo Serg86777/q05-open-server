@@ -433,7 +433,11 @@ func seatMode(raw string) (int, error) {
 }
 
 func (h *handlers) appUser(r *http.Request) (string, error) {
-	telegram := r.Header.Get("X-Q05-Platform") == "telegram"
+	platform := r.Header.Get("X-Q05-Platform")
+	if platform == "web" {
+		return h.webUser(r)
+	}
+	telegram := platform == "telegram"
 	token, name := h.d.MaxToken, "q05_app"
 	if telegram {
 		token, name = h.d.TelegramToken, "q05_telegram_app"

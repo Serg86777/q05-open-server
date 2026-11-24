@@ -26,7 +26,7 @@ const (
 	ProtocolData     = "q05-data"
 	HandshakeWait    = 15 * time.Second
 	FirstWait        = 20 * time.Second
-	IdleWait         = 10 * time.Minute // Fallback when CONNECT declares zero Keep Alive.
+	IdleWait = 10 * time.Minute // Fallback when CONNECT declares zero Keep Alive.
 )
 
 var ErrNotConfirmed = errors.New("ждёт подтверждения")

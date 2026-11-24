@@ -22,6 +22,9 @@ type Memory struct {
 	holds           map[string]Hold
 	track           []TrackPoint
 	power           []chargeRow
+	webByID         map[string]*WebDevice
+	webByKey        map[string]string
+	webAuthn        map[string]WebAuthnCred
 }
 
 type memCar struct {
@@ -38,9 +41,11 @@ type memCar struct {
 
 func NewMemory() *Memory {
 	return &Memory{
-		byFP:  map[string]*memCar{},
-		byID:  map[string]*memCar{},
-		binds: map[string]Membership{},
+		byFP:     map[string]*memCar{},
+		byID:     map[string]*memCar{},
+		binds:    map[string]Membership{},
+		webByID:  map[string]*WebDevice{},
+		webByKey: map[string]string{},
 	}
 }
 

@@ -148,7 +148,8 @@ func Project(payloads [][]byte) map[string]any {
 }
 
 func tyreKPa(params map[string]any, key string) any {
-	if v, ok := number(params, key); ok && v >= 0 {
+	// Raw TPMS units → kPa (factor from vehicle mapping). 0xFF is OEM invalid.
+	if v, ok := number(params, key); ok && v >= 0 && v < 255 {
 		return round1(v * 1.35)
 	}
 	return nil

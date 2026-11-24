@@ -176,6 +176,14 @@ type Store interface {
 	Tracks(ctx context.Context, carID string, from, to time.Time) ([]TrackPoint, error)
 	NoteCharge(ctx context.Context, row ChargeNote) error
 	Charges(ctx context.Context, carID string, from, to time.Time) ([]ChargeSession, error)
+	RegisterWebDevice(ctx context.Context, pubkey string, now time.Time) (WebDevice, error)
+	WebDevice(ctx context.Context, id string) (WebDevice, error)
+	SetWebChallenge(ctx context.Context, id, challenge string, exp time.Time) error
+	TouchWebDevice(ctx context.Context, id string, now time.Time) error
+	SaveWebAuthnCred(ctx context.Context, cred WebAuthnCred) error
+	WebAuthnCreds(ctx context.Context, user, device string) ([]WebAuthnCred, error)
+	DeleteWebAuthnCreds(ctx context.Context, user, device string) error
+	HasWebAuthnCred(ctx context.Context, user, device string) (bool, error)
 }
 
 // CommandLog is one command that left the server for a car.
