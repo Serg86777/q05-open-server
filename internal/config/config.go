@@ -12,6 +12,8 @@ import (
 var BuildHost string
 
 type Config struct {
+	PushPublic        string   `json:"push_public"`
+	PushPrivate       string   `json:"push_private"`
 	Listen            string   `json:"listen"`
 	HTTP              string   `json:"http"`
 	ServerCert        string   `json:"server_cert"`

@@ -185,6 +185,10 @@ func mergeReport(prev []byte, patch map[string]any, at time.Time) ([]byte, error
 		}
 	}
 	for key, value := range patch {
+		if key == "climate_set" && value == nil && base[key] != nil {
+			// A placeholder from an inactive HVAC must not discard the last setpoint.
+			continue
+		}
 		group, ok := value.(map[string]any)
 		if !ok {
 			base[key] = value

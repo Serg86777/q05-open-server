@@ -8,6 +8,7 @@ import (
 )
 
 type Deps struct {
+	PushKey       string
 	Fleet         *fleet.Service
 	Bot           *bot.Bot
 	DB            store.Store
