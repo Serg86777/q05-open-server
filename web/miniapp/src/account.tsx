@@ -1,3 +1,4 @@
+import { PushSettings } from './push';
 import { useEffect, useRef, useState, type PointerEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { Button, Typography } from '@maxhub/max-ui';
@@ -5,7 +6,7 @@ import { overlayRoot } from './menu';
 import { appFetch, appPlatform, webApp } from './platform';
 import { bioSupported, clearBiometrics, registerBiometrics } from './webauthn';
 
-export type AccountCar = { car_id: string; model: string; title?: string };
+export type AccountCar = { car_id: string; model: string; title?: string; role?: string };
 
 const titleChar = /^[\p{Script=Cyrillic}A-Za-z0-9]$/u;
 
@@ -193,6 +194,8 @@ export function AccountSheet({
   const [setting, setSetting] = useState(false);
   const [digits, setDigits] = useState('');
   const [notice, setNotice] = useState('');
+  const [shareQR, setShareQR] = useState<{ car: string; png: string }>();
+  const [sharing, setSharing] = useState(false);
   const [draft, setDraft] = useState('');
   const [bioOn, setBioOn] = useState(Boolean(bio));
   const [bioBusy, setBioBusy] = useState(false);
@@ -200,6 +203,32 @@ export function AccountSheet({
   const [bioDigits, setBioDigits] = useState('');
   const [bioShake, setBioShake] = useState(false);
   const current = cars.find((car) => car.car_id === picked) ?? cars[0];
+  async function share(revoke = false) {
+    if (!current || sharing) return;
+    if (revoke && !window.confirm('Отозвать общий доступ и аннулировать QR?')) return;
+    const car = current.car_id;
+    setSharing(true);
+    setShareQR(undefined);
+    setNotice('');
+    try {
+      const response = await appFetch('/app/api/account/share', {
+        method: revoke ? 'DELETE' : 'POST',
+        headers: { ...accountHeaders(), 'Content-Type': 'application/json' },
+        body: JSON.stringify({ car_id: car }),
+      });
+      if (!response.ok) throw new Error(await response.text());
+      if (revoke) {
+        setNotice('Общий доступ отозван.');
+      } else {
+        const data = await response.json() as { qr: string };
+        setShareQR({ car, png: data.qr });
+      }
+    } catch (error) {
+      setNotice(error instanceof Error ? error.message : 'Не удалось изменить доступ.');
+    } finally {
+      setSharing(false);
+    }
+  }
   const canBio = appPlatform === 'web' && bioSupported() && pinOn;
 
   useEffect(() => {
@@ -420,6 +449,22 @@ export function AccountSheet({
               Добавить автомобиль
             </Button>
           )}
+          {canAddCar && current?.role === 'owner' && !preview && (
+            <>
+              <Button stretched disabled={sharing} onClick={() => void share()}>
+                Поделиться доступом
+              </Button>
+              {shareQR?.car === current.car_id && (
+                <div className="share-qr">
+                  <img src={`data:image/png;base64,${shareQR.png}`} alt="QR для общего доступа" />
+                  <p>На втором телефоне откройте «Добавить автомобиль». QR действует 5 минут и используется один раз.</p>
+                </div>
+              )}
+              <Button stretched variant="secondary" disabled={sharing} onClick={() => void share(true)}>
+                Отозвать общий доступ
+              </Button>
+            </>
+          )}
           {current && !confirm && (
             <Button stretched variant="secondary" onClick={() => setConfirm(true)}>
               Удалить машину
@@ -439,6 +484,7 @@ export function AccountSheet({
             </div>
           )}
         </section>
+        {canAddCar && !preview && <PushSettings />}
         <section className="account-block">
           <h3>Пароль</h3>
           <Button

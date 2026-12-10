@@ -116,12 +116,24 @@ func (p *PG) Release(ctx context.Context, maxUserID, carID string) error {
 	if err != nil {
 		return err
 	}
-	tag, err := p.pool.Exec(ctx, `DELETE FROM members WHERE max_user_id = $1 AND car_id = $2`, user, carID)
+	tx, err := p.pool.Begin(ctx)
 	if err != nil {
 		return err
 	}
-	if tag.RowsAffected() == 0 {
+	defer tx.Rollback(ctx)
+	var role string
+	err = tx.QueryRow(ctx, `DELETE FROM members WHERE max_user_id=$1 AND car_id=$2 RETURNING role`, user, carID).Scan(&role)
+	if errors.Is(err, pgx.ErrNoRows) {
 		return ErrBadCode
 	}
-	return nil
+	if err != nil {
+		return err
+	}
+	if role == "owner" {
+		if _, err = tx.Exec(ctx, `DELETE FROM members WHERE car_id=$1 AND role='guest'
+			AND NOT EXISTS(SELECT 1 FROM members WHERE car_id=$1 AND role='owner')`, carID); err != nil {
+			return err
+		}
+	}
+	return tx.Commit(ctx)
 }

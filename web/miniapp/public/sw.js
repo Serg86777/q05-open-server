@@ -1,5 +1,5 @@
 /* Q05 mini-app service worker — installability + network-first updates */
-const CACHE = 'q05-shell-v2';
+const CACHE = 'q05-shell-v3';
 
 self.addEventListener('install', (event) => {
   event.waitUntil(self.skipWaiting());
@@ -44,4 +44,24 @@ self.addEventListener('fetch', (event) => {
       })
       .catch(() => caches.match(event.request)),
   );
+});
+
+self.addEventListener('push', (event) => {
+  let message;
+  try { message = event.data?.json(); } catch { return; }
+  if (!message || typeof message.title !== 'string') return;
+  event.waitUntil(self.registration.showNotification(message.title, {
+    body: message.body,
+    icon: '/app/icon-192.png',
+  }));
+});
+
+self.addEventListener('notificationclick', (event) => {
+  event.notification.close();
+  event.waitUntil((async () => {
+    const windows = await self.clients.matchAll({ type: 'window', includeUncontrolled: true });
+    const view = windows.find((client) => new URL(client.url).pathname.startsWith('/app/'));
+    if (view) await view.focus();
+    else await self.clients.openWindow('/app/');
+  })());
 });

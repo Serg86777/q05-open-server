@@ -76,3 +76,14 @@ func TestIgnitionAndRawShiftPosition(t *testing.T) {
 		t.Fatal(missing)
 	}
 }
+
+func TestClimateRunningWithBlowerAndZeroAirStatus(t *testing.T) {
+	on := Project([][]byte{[]byte(`{"params":{"airStatus":0,"airConditioningHairRatings":1}}`)})
+	if on["climate_on"] != true {
+		t.Fatalf("active blower must expose climate off: %v", on)
+	}
+	off := Project([][]byte{[]byte(`{"params":{"airStatus":0,"airConditioningHairRatings":0}}`)})
+	if off["climate_on"] != false {
+		t.Fatalf("zero status and stopped blower must show climate off: %v", off)
+	}
+}

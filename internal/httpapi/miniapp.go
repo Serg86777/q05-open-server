@@ -153,6 +153,7 @@ func (h *handlers) appCar(ctx context.Context, user string, row map[string]any) 
 		"car_id":   carID,
 		"model":    model,
 		"title":    title,
+		"role":     row["role"],
 		"phase":    "waiting",
 		"online":   online,
 		"commands": appCommands(model),

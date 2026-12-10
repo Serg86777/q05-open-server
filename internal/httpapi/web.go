@@ -128,7 +128,14 @@ func (h *handlers) appWebPair(w http.ResponseWriter, r *http.Request) {
 	}
 	// APK QR is /pair/<fingerprint>; one-time enroll codes are optional.
 	var carID string
-	if bot.IsFingerprint(code) {
+	if strings.HasPrefix(code, store.SharePrefix) {
+		db, ok := h.d.DB.(shareStore)
+		if !ok {
+			http.Error(w, "Общий доступ недоступен", http.StatusServiceUnavailable)
+			return
+		}
+		carID, err = db.AcceptShare(r.Context(), user, code)
+	} else if bot.IsFingerprint(code) {
 		carID, err = h.d.DB.Adopt(r.Context(), code, user)
 	} else {
 		carID, err = h.d.Fleet.Claim(r.Context(), code, user)

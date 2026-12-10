@@ -60,11 +60,16 @@ func Project(payloads [][]byte) map[string]any {
 			out["climate_set"] = 17.5 + v/2
 		}
 	}
-	if v, ok := number(params, "airConditioningHairRatings"); ok && v >= 1 && v <= 8 {
-		out["climate_fan"] = int(v)
+	fan, hasFan := number(params, "airConditioningHairRatings")
+	runningFan := hasFan && fan >= 1 && fan <= 8 && fan == float64(int(fan))
+	if runningFan {
+		out["climate_fan"] = int(fan)
 	}
-	if v, ok := number(params, "airStatus"); ok {
-		out["climate_on"] = v != 0
+	if status, ok := number(params, "airStatus"); ok {
+		// Q05 can report airStatus=0 while the HVAC blower is running.
+		out["climate_on"] = status != 0 || runningFan
+	} else if runningFan {
+		out["climate_on"] = true
 	}
 	if v, ok := number(params, "totalVoltage"); ok {
 		if v >= 1000 {

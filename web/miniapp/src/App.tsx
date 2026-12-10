@@ -1,3 +1,4 @@
+import { watchOnline } from './push';
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type PointerEvent, type ReactNode, type TransitionEvent } from 'react';
 import { createPortal } from 'react-dom';
 import { Button, CellList, CellSimple, Flex, Panel, Spinner, Typography } from '@maxhub/max-ui';
@@ -67,6 +68,7 @@ type Car = {
   car_id: string;
   model: string;
   title?: string;
+  role?: string;
   online: boolean;
   phase: 'online' | 'waiting' | 'stale';
   updated_at?: string;
@@ -182,13 +184,15 @@ export function App() {
   const [draft, setDraft] = useState<number | null>(null);
   const [fan, setFan] = useState<number | null>(null);
   const [minutes, setMinutes] = useState(10);
+  const [appliedMinutes, setAppliedMinutes] = useState(10);
+  const [rearDraft, setRearDraft] = useState<boolean | null>(null);
+  const [seatMode, setSeatMode] = useState<'heat' | 'vent'>('heat');
+  const [applyingClimate, setApplyingClimate] = useState(false);
   const [defrost, setDefrost] = useState<boolean | null>(null);
   const [schedule, setSchedule] = useState(false);
   const [seatDraft, setSeatDraft] = useState<SeatLevels | null>(null);
   const [sending, setSending] = useState(false);
   const sendingRef = useRef(false);
-  const climateTimer = useRef<number | null>(null);
-  const climatePending = useRef<AirSettings | null>(null);
   const [toasts, pushToast] = useToasts();
   const actionStatuses = useRef<Map<string, string> | null>(null);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -655,7 +659,7 @@ export function App() {
 
   const loadingStatus = previewLoadingStatus || loadingCars || (car != null && requestedCars.has(car.car_id));
   const online = car?.online === true;
-  const controlsDisabled = !online || sending;
+  const controlsDisabled = !online || sending || applyingClimate;
   const holdUntil = car?.hold_until;
   const holding = Boolean(holdUntil && Date.parse(holdUntil) > Date.now());
 
@@ -741,27 +745,29 @@ export function App() {
   const setpoint = draft ?? reported ?? 23;
   const fanLevel = fan ?? (typeof car?.climate_fan === 'number' ? car.climate_fan : 1);
   const defrostOn = defrost ?? Boolean(car?.defrost);
+  const rearDefrostOn = rearDraft ?? Boolean(car?.rear_defrost);
+  const climateRunning = car?.climate_on === true;
+  const climateSettingsChanged = (draft != null && setpoint !== reported)
+    || (fan != null && fanLevel !== (car?.climate_fan ?? 1))
+    || minutes !== appliedMinutes
+    || (defrost != null && defrostOn !== Boolean(car?.defrost));
+  const rearChanged = rearDraft != null && rearDefrostOn !== Boolean(car?.rear_defrost);
   const glass = windowState(car?.windows);
   const unlockNext = car?.locked === true;
   const openTrunkNext = car?.trunk_open === false;
   const ventNext = glass === 'close';
-  const climate = flagState(car?.climate_on, 'включён', 'выключен');
+  const climate = flagState(car?.ignition_on === true && car.climate_on === false ? undefined : car?.climate_on, 'включён', 'выключен');
   const outsideTemp = car?.outside_c === 25 && car.ignition_on !== true ? undefined : car?.outside_c;
   const point = typeof car?.lat === 'number' && typeof car?.lng === 'number';
-
-  useLayoutEffect(() => {
-    return () => {
-      if (climateTimer.current != null) window.clearTimeout(climateTimer.current);
-      climateTimer.current = null;
-      climatePending.current = null;
-    };
-  }, [car?.car_id, online]);
 
   useEffect(() => {
     setDraft(null);
     setFan(null);
     setDefrost(null);
     setSeatDraft(null);
+    setRearDraft(null);
+    setMinutes(10);
+    setAppliedMinutes(10);
     setSchedule(false);
     setDetails(false);
     setMapOpen(false);
@@ -781,68 +787,51 @@ export function App() {
     return { celsius, fan: fanLevel, minutes, defrost: defrostOn, purifier: false };
   }
 
-  function cancelClimate() {
-    if (climateTimer.current != null) window.clearTimeout(climateTimer.current);
-    climateTimer.current = null;
-    climatePending.current = null;
-  }
+  const seatsChanged = seatDraft != null && !sameSeats(seatDraft, reportedSeats);
+  const climateChanged = climateSettingsChanged || rearChanged || seatsChanged;
 
-  function queueClimate(changes: Partial<AirSettings>) {
-    if (!airOn) return;
-    climatePending.current = { ...(climatePending.current ?? airBody(Math.max(18, setpoint))), ...changes };
-    if (climateTimer.current != null) window.clearTimeout(climateTimer.current);
-    const flush = () => {
-      if (sendingRef.current) {
-        climateTimer.current = window.setTimeout(flush, 100);
-        return;
+  useEffect(() => {
+    if (car?.climate_on !== false) return;
+    setDraft(null);
+    setFan(null);
+    setDefrost(null);
+    setRearDraft(null);
+    setSeatDraft(null);
+    setMinutes(appliedMinutes);
+    // Reset on a confirmed off transition, while allowing edits before the next start.
+  }, [car?.climate_on, car?.car_id]);
+
+  async function applyClimate() {
+    if (controlsDisabled || (climateRunning && !climateChanged)) return;
+    setApplyingClimate(true);
+    try {
+      if (!climateRunning || climateSettingsChanged) {
+        if (!airOn || !await send(airOn, airBody(setpoint))) return;
+        setDraft(null);
+        setFan(null);
+        setDefrost(null);
+        setAppliedMinutes(minutes);
       }
-      const settings = climatePending.current;
-      climatePending.current = null;
-      climateTimer.current = null;
-      if (settings) void send(airOn, settings);
-    };
-    climateTimer.current = window.setTimeout(flush, 2000);
-  }
-
-  function applyTemp(next: number) {
-    if (!airOn || sending) return;
-    const value = Math.min(32.5, Math.max(18, roundHalf(next)));
-    setDraft(value);
-    queueClimate({ celsius: value });
-  }
-
-  function applyFan(next: number) {
-    const value = Math.min(8, Math.max(1, next));
-    setFan(value);
-    if (car?.climate_on && airOn && !sending) queueClimate({ fan: value });
-  }
-
-  function applyMinutes(value: number) {
-    setMinutes(value);
-    if (car?.climate_on && airOn && !sending) queueClimate({ minutes: value });
-  }
-
-  function applyDefrost(next: boolean) {
-    setDefrost(next);
-    if (car?.climate_on && airOn && !sending) queueClimate({ defrost: next });
-  }
-
-  function applySeats(next: SeatLevels, label: string, mode: 'heat' | 'vent') {
-    if (car?.climate_on !== true || sending) return;
-    setSeatDraft(next);
-    void send(
-      { code: 'SeatHeating', label },
-      undefined,
-      {
+      if (rearChanged && rearDefrost && await send(rearDefrost, undefined, {
+        rear_defrost: rearDefrostOn,
+        rear_defrost_minutes: minutes,
+      })) {
+        setRearDraft(null);
+      }
+      if (seatsChanged && await send({ code: 'SeatHeating', label: 'Настройки сидений' }, undefined, {
         seat: {
-          left_heat: next.driverHeat,
-          right_heat: next.passengerHeat,
-          left_vent: next.driverVent,
-          right_vent: next.passengerVent,
-          mode,
+          left_heat: seats.driverHeat,
+          right_heat: seats.passengerHeat,
+          left_vent: seats.driverVent,
+          right_vent: seats.passengerVent,
+          mode: seatMode,
         },
-      },
-    );
+      })) {
+        setSeatDraft(null);
+      }
+    } finally {
+      setApplyingClimate(false);
+    }
   }
 
   function applyPlan(task: AirTask) {
@@ -1046,23 +1035,27 @@ export function App() {
                   {typeof outsideTemp === 'number' ? ` · на улице ${outsideTemp}°` : ''}
                 </Typography.Text>
               </div>
-              <StatusPair
-                openLabel="Включить"
-                closeLabel="Выключить"
-                openState="включён"
-                closeState="выключен"
-                current={climate.current}
-                disabled={controlsDisabled}
-                onOpen={airOn ? () => { cancelClimate(); void send(airOn, airBody(Math.max(18, setpoint))); } : undefined}
-                onClose={airOff ? () => { cancelClimate(); void send(airOff); } : undefined}
-              />
+              <div className="status-pair">
+                <PairButton
+                  label={climateRunning ? 'Изменить' : 'Включить'}
+                  active={false}
+                  disabled={controlsDisabled || (climateRunning ? !climateChanged : !airOn)}
+                  onPress={() => void applyClimate()}
+                />
+                <PairButton
+                  label="Выключить"
+                  active={false}
+                  disabled={controlsDisabled || !airOff}
+                  onPress={() => { if (airOff) void send(airOff); }}
+                />
+              </div>
               <div className="climate-row">
                 <button
                   type="button"
                   className="round"
                   aria-label="Холоднее"
                   disabled={!airOn || controlsDisabled || setpoint <= 18}
-                  onClick={() => applyTemp(setpoint - 0.5)}
+                  onClick={() => setDraft(Math.max(18, roundHalf(setpoint - 0.5)))}
                 >
                   −
                 </button>
@@ -1075,7 +1068,7 @@ export function App() {
                   className="round"
                   aria-label="Теплее"
                   disabled={!airOn || controlsDisabled || setpoint >= 32.5}
-                  onClick={() => applyTemp(setpoint + 0.5)}
+                  onClick={() => setDraft(Math.min(32.5, roundHalf(setpoint + 0.5)))}
                 >
                   +
                 </button>
@@ -1083,11 +1076,11 @@ export function App() {
               <div className="air-line">
                 <span>Обдув</span>
                 <div className="stepper items-center">
-                  <button type="button" aria-label="Слабее" disabled={controlsDisabled || fanLevel <= 1} onClick={() => applyFan(fanLevel - 1)}>
+                  <button type="button" aria-label="Слабее" disabled={controlsDisabled || fanLevel <= 1} onClick={() => setFan(fanLevel - 1)}>
                     −
                   </button>
                   <b>{fanLevel}</b>
-                  <button type="button" aria-label="Сильнее" disabled={controlsDisabled || fanLevel >= 8} onClick={() => applyFan(fanLevel + 1)}>
+                  <button type="button" aria-label="Сильнее" disabled={controlsDisabled || fanLevel >= 8} onClick={() => setFan(fanLevel + 1)}>
                     +
                   </button>
                 </div>
@@ -1096,7 +1089,7 @@ export function App() {
                 <span>Время</span>
                 <div className="chips">
                   {[10, 15, 20, 30].map((value) => (
-                    <button key={value} type="button" className={minutes === value ? 'on' : ''} disabled={controlsDisabled} onClick={() => applyMinutes(value)}>
+                    <button key={value} type="button" className={minutes === value ? 'on' : ''} disabled={controlsDisabled} onClick={() => setMinutes(value)}>
                       {value}
                     </button>
                   ))}
@@ -1111,7 +1104,7 @@ export function App() {
                   aria-checked={defrostOn}
                   className={defrostOn ? 'switch on' : 'switch'}
                   disabled={controlsDisabled}
-                  onClick={() => applyDefrost(!defrostOn)}
+                  onClick={() => setDefrost(!defrostOn)}
                 />
               </div>
               {rearDefrost && (
@@ -1121,13 +1114,10 @@ export function App() {
                     type="button"
                     role="switch"
                     aria-label="Обогрев заднего стекла"
-                    aria-checked={car.rear_defrost === true}
-                    className={car.rear_defrost ? 'switch on' : 'switch'}
+                    aria-checked={rearDefrostOn}
+                    className={rearDefrostOn ? 'switch on' : 'switch'}
                     disabled={controlsDisabled}
-                    onClick={() => void send(rearDefrost, undefined, {
-                      rear_defrost: car.rear_defrost !== true,
-                      rear_defrost_minutes: minutes,
-                    })}
+                    onClick={() => setRearDraft(!rearDefrostOn)}
                   />
                 </div>
               )}
@@ -1146,7 +1136,7 @@ export function App() {
                   {car.climate_on === true ? '3 уровня' : 'Включите климат'}
                 </Typography.Text>
               </div>
-              <SeatControls levels={seats} disabled={controlsDisabled || car.climate_on !== true} onChange={applySeats} />
+              <SeatControls levels={seats} disabled={controlsDisabled || car.climate_on !== true} onChange={(next, _label, mode) => { setSeatDraft(next); setSeatMode(mode); }} />
             </section>
           )}
 
@@ -1194,6 +1184,14 @@ export function App() {
                   ? `До ${new Date(holdUntil).toLocaleTimeString('ru', { hour: '2-digit', minute: '2-digit' })}`
                   : '—'}
             />
+          )}
+          {appPlatform === 'web' && !preview && (
+            <Button stretched variant="secondary" onClick={() => {
+              void watchOnline(car.car_id).then((message) => pushToast(true, message))
+                .catch((error: unknown) => pushToast(false, error instanceof Error ? error.message : 'Не удалось установить уведомление.'));
+            }}>
+              Уведомить, когда машина появится в сети
+            </Button>
           )}
           <CellList mode="island">
             <CellSimple height="compact" title="Малая батарея" subtitle="бортовая сеть" after={volts(car.aux_v)} />
@@ -1262,7 +1260,7 @@ export function App() {
         <AccountSheet
           name={name}
           id={userID || '42'}
-          cars={cars.map((item) => ({ car_id: item.car_id, model: item.model, title: item.title }))}
+          cars={cars.map((item) => ({ car_id: item.car_id, model: item.model, title: item.title, role: item.role }))}
           pinOn={pinOn}
           bio={bioOn}
           skip={skip}
@@ -1545,45 +1543,6 @@ function AccessButton({
   );
 }
 
-function StatusPair({
-  openLabel,
-  closeLabel,
-  openState = '',
-  closeState = '',
-  current,
-  disabled,
-  onOpen,
-  onClose,
-}: {
-  openLabel: string;
-  closeLabel: string;
-  openState?: string;
-  closeState?: string;
-  current: Side;
-  disabled: boolean;
-  onOpen?: () => void;
-  onClose?: () => void;
-}) {
-  return (
-    <div className="status-pair">
-      <PairButton
-        label={openLabel}
-        state={current === 'open' ? openState : ''}
-        active={current === 'open'}
-        disabled={disabled || !onOpen}
-        onPress={onOpen}
-      />
-      <PairButton
-        label={closeLabel}
-        state={current === 'close' ? closeState : ''}
-        active={current === 'close'}
-        disabled={disabled || !onClose}
-        onPress={onClose}
-      />
-    </div>
-  );
-}
-
 function PairButton({
   label,
   state,
@@ -1592,7 +1551,7 @@ function PairButton({
   onPress,
 }: {
   label: string;
-  state: string;
+  state?: string;
   active: boolean;
   disabled: boolean;
   onPress?: () => void;

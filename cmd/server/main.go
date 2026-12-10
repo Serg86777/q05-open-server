@@ -15,6 +15,7 @@ import (
 	"q05/internal/fleet"
 	"q05/internal/httpapi"
 	"q05/internal/mqtt"
+	"q05/internal/notify"
 	"q05/internal/store"
 	"q05/internal/telegrambot"
 	"q05/internal/token"
@@ -98,6 +99,10 @@ func main() {
 	go mqttSrv.Serve(ln)
 	if fleetSvc != nil {
 		go fleetSvc.RunHolds(context.Background())
+		if pg, ok := db.(*store.PG); ok && cfg.PushPublic != "" && cfg.PushPrivate != "" {
+			push := notify.Push{Public: cfg.PushPublic, Private: cfg.PushPrivate, Origin: cfg.PublicURL}
+			go push.Run(context.Background(), pg, fleetSvc.Online)
+		}
 	}
 	startIssue(cfg, cert)
 	log.Printf("mqtt %s topic %s", cfg.Listen, cfg.CommandTopic)
@@ -110,6 +115,7 @@ func main() {
 	mux := http.NewServeMux()
 	if db != nil {
 		httpapi.Register(mux, httpapi.Deps{
+			PushKey:       cfg.PushPublic,
 			Fleet:         fleetSvc,
 			Bot:           maxBot,
 			DB:            db,

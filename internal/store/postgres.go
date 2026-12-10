@@ -93,6 +93,25 @@ CREATE TABLE IF NOT EXISTS members (
     created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     PRIMARY KEY (max_user_id, car_id)
 );
+CREATE TABLE IF NOT EXISTS push_subscriptions (
+    user_id TEXT PRIMARY KEY,
+    subscription JSONB NOT NULL
+);
+CREATE TABLE IF NOT EXISTS push_online_watches (
+    user_id TEXT NOT NULL REFERENCES push_subscriptions(user_id) ON DELETE CASCADE,
+    car_id TEXT NOT NULL,
+    expires_at TIMESTAMPTZ NOT NULL,
+    PRIMARY KEY(user_id, car_id),
+    FOREIGN KEY(user_id, car_id) REFERENCES members(max_user_id, car_id) ON DELETE CASCADE
+);
+ALTER TABLE push_online_watches ADD COLUMN IF NOT EXISTS next_attempt TIMESTAMPTZ NOT NULL DEFAULT now();
+CREATE TABLE IF NOT EXISTS access_invites (
+    car_id TEXT PRIMARY KEY,
+    owner_id TEXT NOT NULL,
+    code_hash TEXT NOT NULL UNIQUE,
+    expires_at TIMESTAMPTZ NOT NULL,
+    FOREIGN KEY (owner_id, car_id) REFERENCES members(max_user_id, car_id) ON DELETE CASCADE
+);
 CREATE TABLE IF NOT EXISTS vehicle_holds (
     car_id TEXT PRIMARY KEY,
     max_user_id TEXT NOT NULL,
@@ -220,7 +239,7 @@ func (p *PG) Pair(ctx context.Context, code, maxUserID string) (string, string, 
 		return "", "", err
 	}
 	var taken bool
-	if err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM members WHERE car_id = $1 AND (max_user_id LIKE 'telegram:%') <> ($2 LIKE 'telegram:%'))`, carID, user).Scan(&taken); err != nil {
+	if err = tx.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM members WHERE car_id = $1 AND role = 'owner' AND max_user_id <> $2)`, carID, user).Scan(&taken); err != nil {
 		return "", "", err
 	}
 	if taken {
@@ -268,7 +287,7 @@ func (p *PG) Adopt(ctx context.Context, fingerprint, maxUserID string) (string, 
 	}
 	var taken bool
 	err = tx.QueryRow(ctx, `
-		SELECT EXISTS (SELECT 1 FROM members WHERE car_id = $1 AND max_user_id <> $2)`, carID, user).Scan(&taken)
+		SELECT EXISTS (SELECT 1 FROM members WHERE car_id = $1 AND role = 'owner' AND max_user_id <> $2)`, carID, user).Scan(&taken)
 	if err != nil {
 		return "", err
 	}
